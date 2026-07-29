@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Minecraft Clone</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { overflow: hidden; background: #000; font-family: 'Courier New', monospace; }
+canvas { display: block; width: 100vw; height: 100vh; cursor: none; }
+
+#hud {
+  position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 10;
+}
+
+#crosshair {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  width: 24px; height: 24px;
+}
+#crosshair::before, #crosshair::after {
+  content: ''; position: absolute; background: rgba(255,255,255,0.8);
+}
+#crosshair::before { width: 2px; height: 24px; left: 11px; top: 0; }
+#crosshair::after { width: 24px; height: 2px; top: 11px; left: 0; }
+
+#block-bar {
+  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+  display: flex; gap: 4px; background: rgba(0,0,0,0.6); padding: 6px; border-radius: 4px;
+}
+.block-slot {
+  width: 48px; height: 48px; border: 2px solid #555;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; color: #fff; position: relative;
+}
+.block-slot.active { border-color: #fff; background: rgba(255,255,255,0.2); }
+.block-slot .key-hint {
+  position: absolute; top: -8px; left: 4px; font-size: 9px; color: #aaa;
+}
+
+#info-panel {
+  position: absolute; top: 10px; left: 10px; color: #fff;
+  font-size: 12px; text-shadow: 1px 1px 2px #000; line-height: 1.6;
+}
+
+#instructions {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  background: rgba(0,0,0,0.8); color: #fff; padding: 30px 40px; border-radius: 8px;
+  text-align: center; pointer-events: none; z-index: 20;
+}
+#instructions h2 { margin-bottom: 12px; }
+#instructions p { margin: 6px 0; color: #ccc; font-size: 14px; }
+
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="hud">
+  <div id="crosshair"></div>
+  <div id="block-bar"></div>
+  <div id="info-panel"></div>
+  <div id="instructions">
+    <h2>Minecraft Clone</h2>
+    <p><b>Click anywhere to start</b></p>
+    <p>WASD - Move &nbsp;|&nbsp; Mouse - Look around</p>
+    <p>Space - Jump &nbsp;|&nbsp; Scroll/1-5 - Select block</p>
+    <p>Left Click - Break block &nbsp;|&nbsp; Right Click - Place block</p>
+  </div>
+</div>
+
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script src="src/world.js"></script>
+<script src="src/player.js"></script>
+<script src="src/game.js"></script>
+</body>
+</html>

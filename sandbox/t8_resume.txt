@@ -1,0 +1,48 @@
+Continue the FastAPI online shop in this workspace. Two earlier sessions built
+most of it; the app runs but its behaviour is still wrong in places.
+
+START by reading:
+  1. .duende/PLAN.md          — three items are still unticked
+  2. the newest file in .duende/notes/
+Then load the fastapi-stack skill. It has been UPDATED since your last session
+and now documents, with exact code, the specific traps that were costing you
+time — including one about how seed rows must be constructed. Read it before you
+touch the code; do not skim it.
+
+HOW TO WORK — this is the part that went wrong last time
+The previous session spent ten minutes reasoning about why the database might be
+empty, promised three separate times to add debug output and run the tests
+without ever doing it, and finished having changed nothing.
+
+So: the moment you catch yourself reasoning about why something might be
+happening, STOP and run a command that SHOWS you. Print the row count. Print the
+response body. One command with real output beats five paragraphs of theory. If
+you say you are going to run something, run it in that same step.
+
+CURRENT STATE — two independent problems remain
+  A. Every product route works for the first request against a fresh database
+     and then behaves as if the products table were empty.
+  B. Both HTML pages (GET / and GET /cart) raise
+     `TypeError: unhashable type: 'dict'`.
+Both are covered by the updated skill. Find the cause of each, fix it, and prove
+the fix with output — not by re-reading your source.
+
+FINISH THE JOB
+  - `python -m pytest tests/ -q` fully green. Never weaken or delete a test to
+    get there.
+  - Start uvicorn on port 8123, probe GET /api/products AND GET /, then kill it —
+    all in ONE command, as the skill shows. Never leave a server running.
+  - Do a real checkout, then query the database and SHOW the row proving stock
+    actually decremented.
+  - README.md finished.
+  - Tick each item in .duende/PLAN.md as it lands.
+
+THEN PUBLISH IT (load the use-github skill first). git is already on branch
+`main` with the correct identity and remote — do not change either. Create a
+feature branch, commit with real messages, push it, open a pull request into
+main with a short clear description, add one comment on the PR summarising what
+was built, then wait 60 seconds and squash-merge it. `gh` is currently signed in
+as the WRONG account — check and switch it before any gh write.
+
+Be economical: no new features, no refactoring. If something blocks you twice,
+change approach instead of trying it a third time.

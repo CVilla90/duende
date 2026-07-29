@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FPS Shooting Range — PoC</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { overflow:hidden; background:#000; }
+  canvas { width:100vw; height:100vh; display:block; }
+
+  /* HUD */
+  #crosshair {
+    position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+    pointer-events:none; z-index:10;
+  }
+  #crosshair::before, #crosshair::after {
+    content:''; position:absolute; background:#fff;
+  }
+  #crosshair::before { width:2px; height:24px; left:50%; top:50%; transform:translate(-50%,-50%); }
+  #crosshair::after  { width:24px; height:2px; left:50%; top:50%; transform:translate(-50%,-50%); }
+
+  #hud {
+    position:fixed; top:16px; right:24px; color:#fff; font:bold 22px monospace;
+    text-shadow:0 0 6px #000; pointer-events:none; z-index:10; text-align:right;
+  }
+  #hint {
+    position:fixed; bottom:24px; left:50%; transform:translateX(-50%);
+    color:#ccc; font:16px monospace; pointer-events:none; z-index:10;
+    background:rgba(0,0,0,.55); padding:8px 18px; border-radius:6px;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+<div id="crosshair"></div>
+<div id="hud">Hits: <span id="hits">0</span> / <span id="total">0</span></div>
+<div id="hint">Click anywhere to lock pointer &amp; start · WASD move · Click to shoot</div>
+
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script>
+(function () {
+  /* ── Engine & Scene ─────────────────────────── */
+  const canvas = document.getElementById('c');
+  const engine = new BABYLON.Engine(canvas, true);
+  const scene = new BABYLON.Scene(engine);
+  scene.clearColor = new BABYLON.Color3(0.15, 0.18, 0.25);
+
+  /* ── DOM refs ───────────────────────────────── */
+  const ch = document.getElementById('crosshair');
+
+  /* ── Camera (FPS) ───────────────────────────── */
+  const cam = new BABYLON.UniversalCamera('cam', new BABYLON.Vector3(0, 1.8, -10), scene);
+  cam.attachControl(canvas, true);
+  cam.keysUp    = [87];   cam.keysDown  = [83];
+  cam.keysLeft  = [65];   cam.keysRight = [68];
+  cam.speed     = 0.4;
+  cam.inertia   = 0.65;
+  cam.angularSensibility = 900;
+
+  /* ── Light ──────────────────────────────────── */
+  const hemi = new BABYLON.HemisphericLight('hemi', new BABYLON.Vector3(0, 1, 0), scene);
+  hemi.intensity = 0.6;
+  const dir = new BABYLON.DirectionalLight('dir', new BABYLON.Vector3(-1, -2, 1), scene);
+  dir.intensity = 0.5;
+
+  /* ── World ──────────────────────────────────── */
+  // Floor
+  const floor = BABYLON.MeshBuilder.CreateGround('floor', {width:40, height:40}, scene);
+  floor.position.y = 0;
+  floor.checkCollisions = true;
+
+  // Walls (back + two sides)
+  function makeWall(w, h, pos, rotY, color) {
+    const m = BABYLON.MeshBuilder.CreateBox('wall', {width:w, height:h, depth:0.3}, scene);
+    m.position = pos;
+    m.rotation.y = rotY;
+    m.checkCollisions = true;
+    const mat = new BABYLON.StandardMaterial('wm', scene);
+    mat.diffuseColor = color || new BABYLON.Color3(0.35, 0.35, 0.4);
+    m.material = mat;
+    return m;
+  }
+  makeWall(40, 6, new BABYLON.Vector3(0, 3, -20), 0, new BABYLON.Color3(0.3,0.3,0.35));
+  makeWall(6, 6, new BABYLON.Vector3(-20, 3, -10), Math.PI/2);
+  makeWall(6, 6, new BABYLON.Vector3( 20, 3, -10), Math.PI/2);
+
+  // Ceiling beam for atmosphere
+  const beam = BABYLON.MeshBuilder.CreateBox('beam', {width:40, height:0.4, depth:0.4}, scene);
+  beam.position.y = 5.8;
+  const bMat = new BABYLON.StandardMaterial('bm', scene);
+  bMat.diffuseColor = new BABYLON.Color3(0.2,0.2,0.25);
+  beam.material = bMat;
+
+  // Collision setup
+  scene.collisionsEnabled = true;
+  cam.checkCollisions = true;
+  cam.ellipsoid = new BABYLON.Vector3(0.5, 0.9, 0.5);
+
+  /* ── Targets ────────────────────────────────── */
+  const targets = [];
+  let hitCount = 0;
+  const hitsEl = document.getElementById('hits');
+  const totalEl = document.getElementById('total');
+
+  function createTarget(x, y, z, radius, color) {
+    const t = BABYLON.MeshBuilder.CreateSphere('t', {diameter: radius*2, segments:16}, scene);
+    t.position = new BABYLON.Vector3(x, y, z);
+    t.metadata = { target: true, alive: true, originalColor: color.clone(), hitTime: 0 };
+    t.isPickable = true;
+
+    const mat = new BABYLON.StandardMaterial('tm', scene);
+    mat.diffuseColor = color;
+    mat.emissiveColor = new BABYLON.Color3(0,0,0);
+    mat.specularColor = new BABYLON.Color3(0.3,0.3,0.3);
+    t.material = mat;
+
+    // Pedestal
+    const ped = BABYLON.MeshBuilder.CreateCylinder('ped', {height:1.5, diameterTop:0.1, diameterBottom:0.6, tessellation:8}, scene);
+    ped.position = new BABYLON.Vector3(x, y - radius - 0.75, z);
+    const pMat = new BABYLON.StandardMaterial('pm', scene);
+    pMat.diffuseColor = new BABYLON.Color3(0.25,0.25,0.3);
+    ped.material = pMat;
+
+    targets.push({ mesh: t, pedestal: ped });
+    totalEl.textContent = targets.length;
+  }
+
+  // Three targets at varying distances & heights
+  createTarget( 0,   2.2, -14, 1.0, new BABYLON.Color3(0.95,0.2,0.15));  // red  — center
+  createTarget(-6,   3.0, -18, 0.8, new BABYLON.Color3(0.15,0.7,0.95));  // cyan — left high
+  createTarget( 6,   1.4, -20, 0.7, new BABYLON.Color3(0.95,0.85,0.1));  // gold — right low
+
+  /* ── Shooting (raycast from camera forward) ─── */
+  let muzzleFlash = null;
+
+  function doShoot() {
+    const ray = cam.getForwardRay(200);
+    const hit = scene.pickWithRay(ray, m => m.metadata && m.metadata.target === true && m.metadata.alive);
+
+    if (hit && hit.pickedMesh) {
+      const meta = hit.pickedMesh.metadata;
+      meta.alive = false;
+      meta.hitTime = performance.now();
+
+      // Emissive flash + scale pulse
+      hit.pickedMesh.material.emissiveColor = new BABYLON.Color3(1, 1, 1);
+      hit.pickedMesh.scaling = new BABYLON.Vector3(1.5, 1.5, 1.5);
+
+      // Muzzle flash particle (simple point light)
+      if (!muzzleFlash) {
+        muzzleFlash = new BABYLON.PointLight('flash', cam.position.clone(), scene);
+        muzzleFlash.intensity = 0;
+        muzzleFlash.diffuse = new BABYLON.Color3(1, 0.85, 0.4);
+      }
+      muzzleFlash.position.copyFrom(cam.position);
+      muzzleFlash.intensity = 3;
+
+      // Update HUD
+      hitCount++;
+      hitsEl.textContent = hitCount;
+
+      // Respawn after delay
+      setTimeout(() => {
+        if (meta.alive === false) {
+          // Remove old target
+          hit.pickedMesh.dispose();
+          const idx = targets.findIndex(t => t.mesh === hit.pickedMesh);
+          if (idx >= 0) targets.splice(idx, 1).forEach(t => t.pedestal.dispose());
+
+          // New position (randomised within range)
+          const rx = (Math.random()-0.5)*14;
+          const ry = 1.2 + Math.random()*3;
+          const rz = -12 - Math.random()*8;
+          const r  = 0.6 + Math.random()*0.5;
+          const colors = [new BABYLON.Color3(0.95,0.2,0.15), new BABYLON.Color3(0.15,0.7,0.95), new BABYLON.Color3(0.95,0.85,0.1)];
+          const c = colors[Math.floor(Math.random()*colors.length)];
+          createTarget(rx, ry, rz, r, c);
+        }
+      }, 800);
+    }
+
+    // Muzzle flash decay
+    if (muzzleFlash) {
+      const startIntensity = muzzleFlash.intensity;
+      const startTime = performance.now();
+      function fadeFlash() {
+        const t = Math.min((performance.now()-startTime)/120, 1);
+        muzzleFlash.intensity = startIntensity * (1-t);
+        if (t < 1) requestAnimationFrame(fadeFlash);
+      }
+      fadeFlash();
+    }
+
+    // Crosshair flash feedback
+    ch.style.background = 'rgba(255,255,255,0.3)';
+    setTimeout(() => { ch.style.background = ''; }, 100);
+  }
+
+  window.addEventListener('pointerdown', (e) => {
+    // Only shoot when pointer is locked and click is on canvas
+    if (document.pointerLockElement === canvas && e.target === canvas) {
+      doShoot();
+    } else if (document.pointerLockElement !== canvas) {
+      // First click: request pointer lock
+      canvas.requestPointerLock();
+    }
+  });
+
+  /* ── Gun model (simple box attached to camera) */
+  const gun = BABYLON.MeshBuilder.CreateBox('gun', {width:0.1, height:0.12, depth:0.5}, scene);
+  gun.position = new BABYLON.Vector3(0.28, -0.16, -0.45);
+  const gMat = new BABYLON.StandardMaterial('gm', scene);
+  gMat.diffuseColor = new BABYLON.Color3(0.15,0.15,0.15);
+  gMat.emissiveColor = new BABYLON.Color3(0.02,0.02,0.02);
+  gun.material = gMat;
+  gun.parent = cam;
+
+  /* ── Render loop & engine ───────────────────── */
+  engine.runRenderLoop(() => scene.render());
+  window.addEventListener('resize', () => engine.resize());
+
+})();
+</script>
+</body>
+</html>

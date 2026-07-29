@@ -1,0 +1,1 @@
+shell_allowlist = ["git", "py", "python", "pip", "dir", "ls", "type", "cat", "npm", "npx", "node", "pytest", "echo", "where", "cd"]

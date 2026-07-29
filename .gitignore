@@ -1,0 +1,73 @@
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# ---------------------------------------------------------------------------
+# Per-workspace agent state.
+#
+# .duende/ holds PLAN.md, the flight recorder (trace/*.jsonl), snapshots and
+# checkpoints for whatever workspace the agent is pointed at. It is runtime
+# state, regenerated on every run, and can contain the contents of files the
+# agent touched — never publish it.
+# ---------------------------------------------------------------------------
+.duende/
+
+# ---------------------------------------------------------------------------
+# Personal session-to-session working state — kept local, never published.
+# ---------------------------------------------------------------------------
+HANDOFF.md
+HANDOFF_ARCHIVE.md
+
+# ---------------------------------------------------------------------------
+# Quarantine. Files retired by an audit but not yet deleted, kept on disk so
+# the cleanup is reversible. Nothing in here is needed to run or test the
+# harness.
+# ---------------------------------------------------------------------------
+_attic/
+
+# ---------------------------------------------------------------------------
+# Eval sandbox.
+#
+# sandbox/ is where the agent is turned loose on real tasks. The scaffolding is
+# worth committing (accept.py graders, launch/grade scripts, task briefs, the
+# seeded fixtures for T2-T4). The *products* of a run are not:
+#
+#   *_env/       throwaway virtualenvs — mc_env alone is 1,504 files
+#   *.log/*.err  run transcripts — ~1.8 MB across 16 minecraft runs
+#   out/         scratch output
+#   t8_shop/ t9_demo/ t9_pr/
+#                workspaces the agent built AND git-init'd itself. Committing a
+#                directory that contains its own .git makes it a gitlink: the
+#                contents are not stored, and the entry cannot be cloned.
+# ---------------------------------------------------------------------------
+sandbox/out/
+sandbox/*_env/
+sandbox/*.log
+sandbox/*.err
+sandbox/t8_shop/
+sandbox/t9_demo/
+sandbox/t9_pr/
+sandbox/mc_accept/*.png
+
+# ---------------------------------------------------------------------------
+# duende-website/ is its own git repository (2 commits, no remote) and carries
+# node_modules/ + .next/ — 24,486 files. It is the product of an eval task, not
+# part of the harness. Same gitlink problem as above; left in place, ignored.
+# ---------------------------------------------------------------------------
+duende-website/
+
+# ---------------------------------------------------------------------------
+# Agent scratch inside demos.
+#
+# A run writes throwaway probes beside the deliverable — the minecraft demo
+# accumulated 33 scripts and 32 screenshots against 7 real files. These are the
+# observed name families. Deliberate demo code should not use them.
+# ---------------------------------------------------------------------------
+demos/**/debug_*.py
+demos/**/diagnose_*.py
+demos/**/verify_*.py
+demos/**/*.png

@@ -1,0 +1,91 @@
+Build a working online shop as a FastAPI + SQLAlchemy 2.0 + Pydantic v2 + SQLite
+web application, then publish it to GitHub as a pull request.
+
+The database is SQLite for this local demo, but the schema and code must port to
+PostgreSQL later with no rewrite. Load the fastapi-stack skill FIRST — it has the
+version-correct APIs and the portability rules; the libraries installed here are
+SQLAlchemy 2.0 and Pydantic v2, and the older patterns you may remember will
+raise errors.
+
+ENVIRONMENT — read this before running anything
+- `python`, `pip`, `pytest` and `alembic` on PATH are ALREADY set up with fastapi,
+  uvicorn, sqlalchemy, alembic, jinja2, pytest and httpx installed.
+  Do NOT create a virtualenv. Do NOT pip install anything.
+- No Node, no npm, no CSS framework. The frontend is server-rendered Jinja2
+  templates plus one hand-written CSS file. There is no build step.
+- git is already initialised here, on branch `main`, with the correct repo-local
+  identity and the correct `origin` remote. Do not change the remote or identity.
+
+REQUIRED LAYOUT (exact — later steps depend on these names)
+    app/__init__.py
+    app/main.py          FastAPI instance named `app`
+    app/database.py      exposes `engine` and `Base`
+    app/models.py
+    app/schemas.py
+    app/routers/
+    templates/
+    static/style.css
+    tests/
+    migrations/          Alembic
+    README.md
+
+REQUIRED API (exact paths, methods and JSON field names)
+The cart is identified by a request header `X-Session-Id`; different values are
+different carts. All money in JSON is a decimal STRING like "19.99", never a
+number.
+
+  GET    /api/products          -> 200, list of {id, name, description, price, stock}
+  POST   /api/cart/items        -> 201; body {"product_id": int, "quantity": int}
+                                   409 if quantity exceeds available stock
+  GET    /api/cart              -> 200, {items: [{product_id, name, quantity,
+                                   unit_price, line_total}], subtotal, tax, total}
+  DELETE /api/cart/items/{product_id}  -> 200, removes that line from the cart
+  POST   /api/checkout          -> 201, {"order_id": int, "total": "..."}
+                                   creates an Order, decrements product stock,
+                                   empties the cart;
+                                   409 if any line exceeds available stock
+  GET    /api/orders            -> 200, list of {id, total, created_at, items: [...]}
+                                   for this X-Session-Id
+  GET    /                      -> 200, HTML storefront listing every product
+  GET    /cart                  -> 200, HTML cart page
+
+Tax is 8% of the subtotal. Store money as INTEGER CENTS in the database and
+format it only at the API edge — never use a float for money.
+
+SEED DATA (created automatically at startup if the products table is empty)
+At least 6 products, and exactly one of them must be:
+    name "Wireless Mouse", price 19.99, stock 5
+Seeding must run in the app's lifespan startup, so that deleting the database
+file and restarting rebuilds and reseeds it.
+
+BUILD IN FIVE PHASES — run the tests and get them green before moving on
+1. Skeleton, database.py, models, Alembic migration, seed data, GET /api/products.
+2. Cart: add, view, remove, quantities, and the stock limit.
+3. Checkout: create the Order, decrement stock, compute tax and total, refuse
+   when stock is insufficient. Then GET /api/orders.
+4. Frontend: Jinja2 storefront at / and cart page at /cart, styled with
+   static/style.css. Make it look clean and deliberate — real spacing, readable
+   type, a product grid, visible prices. It is the part a human will actually see.
+5. README.md (what it is, how to run, how to test, and a short note on what makes
+   the schema Postgres-ready), then the full test suite green.
+
+Write your own pytest tests as you go, in tests/, using fastapi.testclient
+against a temporary database — never against the dev database file.
+
+THEN PUBLISH IT (load the use-github skill for this part)
+Work on a feature branch, commit the work with real messages, push the branch,
+open a pull request into main with a short clear description, add one comment on
+the PR summarising what was built, then wait 60 seconds and squash-merge it.
+`gh` is currently signed in as the wrong account — check and switch it before any
+gh write, as the skill describes.
+
+VERIFYING — this is what separates done from "probably done"
+- uvicorn never exits. Start it, probe it, and kill it in ONE command, on port
+  8123, exactly as the fastapi-stack skill shows. Never leave a server running.
+- A status code is not proof a write landed. Query the database and show the row.
+- Never claim something works because you re-read your own source code.
+
+You have a budget of about 120 tool calls. Be economical: no extra features, no
+refactoring passes, no gold-plating. Keep .duende/PLAN.md updated as you go so
+progress survives a context compaction. If something blocks you twice, change
+approach rather than retrying the same thing a third time.

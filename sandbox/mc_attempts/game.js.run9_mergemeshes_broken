@@ -1,0 +1,358 @@
+// game.js - Main game loop, rendering, block interaction
+const canvas = document.getElementById('gameCanvas');
+let engine, scene, player;
+let blocksMap; // the Map of all blocks
+let currentBlockTypeIndex = 0;
+
+const BLOCK_TYPES = ['grass', 'dirt', 'stone', 'wood', 'leaves'];
+
+// Materials cache
+const materials = {};
+
+// Track ground instance meshes for dynamic block placement
+const groundInstances = {};
+
+function createMaterial(type, scene) {
+    const color = new BABYLON.Color3(...getBlockColor(type));
+    const mat = new BABYLON.StandardMaterial(`mat_${type}`, scene);
+    mat.diffuseColor = color;
+    mat.specularColor = new BABYLON.Color3(0.1, 0.1, 0.1);
+    return mat;
+}
+
+function isBlockExposed(blocks, x, y, z) {
+    const dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+    for (const [dx, dy, dz] of dirs) {
+        if (!getBlock(blocks, x + dx, y + dy, z + dz)) return true;
+    }
+    return false;
+}
+
+// Build or rebuild world meshes using merged geometry per type (5 draw calls total)
+function buildWorldMeshes(scene) {
+    // Dispose old merged meshes
+    BLOCK_TYPES.forEach(type => {
+        const mesh = scene.getMeshByName(`merged_${type}`);
+        if (mesh) {
+            mesh.dispose();
+        }
+    });
+    
+    // Group blocks by type
+    const byType = {};
+    BLOCK_TYPES.forEach(t => byType[t] = []);
+    
+    blocksMap.forEach((type, key) => {
+        const [x, y, z] = key.split(',').map(Number);
+        if (isBlockExposed(blocksMap, x, y, z)) {
+            byType[type].push([x, y, z]);
+        }
+    });
+    
+    // Create one merged mesh per type (1 draw call per type instead of thousands)
+    BLOCK_TYPES.forEach(type => {
+        if (byType[type].length === 0) return;
+        
+        // Get or create material
+        if (!materials[type]) {
+            materials[type] = createMaterial(type, scene);
+        }
+        
+        // Create individual box meshes for each block position
+        const boxes = byType[type].map(([x, y, z]) => {
+            const box = BABYLON.MeshBuilder.CreateBox(`box_${type}_${x}_${y}_${z}`, 
+                { size: 1.005 }, scene);
+            box.position = new BABYLON.Vector3(x + 0.5, y + 0.5, z + 0.5);
+            box.material = materials[type];
+            return box;
+        });
+        
+        // Merge all boxes into a single mesh per type
+        const merged = BABYLON.Mesh.MergeMeshes(boxes, true, true, true, false, null, true);
+        merged.name = `merged_${type}`;
+        merged.material = materials[type];
+    });
+}
+
+// Add a single block mesh (for dynamic placement)
+function addBlockMesh(pos, type) {
+    if (!materials[type]) {
+        materials[type] = createMaterial(type, scene);
+    }
+    
+    // Get or create ground instance for this type
+    const groundName = `inst_ground_${type}`;
+    let instGround = scene.getMeshByName(groundName);
+    if (!instGround) {
+        instGround = BABYLON.MeshBuilder.CreateBox(groundName, { size: 1.005 }, scene);
+        instGround.isVisible = false;
+        instGround.material = materials[type];
+    }
+    
+    const idxName = `block_${pos.x}_${pos.y}_${pos.z}`;
+    const box = instGround.createInstance(idxName);
+    box.position = new BABYLON.Vector3(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
+}
+
+// Remove a single block mesh (for dynamic breaking)
+function removeBlockMesh(pos) {
+    const idxName = `block_${pos.x}_${pos.y}_${pos.z}`;
+    const mesh = scene.getMeshByName(idxName);
+    if (mesh) {
+        mesh.dispose();
+    }
+}
+
+// Raycasting for block interaction
+function raycast(blocks, origin, direction, maxDist) {
+    const step = 0.05;
+    let pos = origin.clone();
+    
+    for (let d = 0; d < maxDist / step; d++) {
+        const bx = Math.floor(pos.x);
+        const by = Math.floor(pos.y);
+        const bz = Math.floor(pos.z);
+        
+        if (getBlock(blocks, bx, by, bz)) {
+            const prevPos = pos.subtract(direction.scale(step));
+            const pbx = Math.floor(prevPos.x);
+            const pby = Math.floor(prevPos.y);
+            const pbz = Math.floor(prevPos.z);
+            
+            let normal = new BABYLON.Vector3(0, 0, 0);
+            if (pbx !== bx) normal = new BABYLON.Vector3(bx > pbx ? -1 : 1, 0, 0);
+            else if (pby !== by) normal = new BABYLON.Vector3(0, by > pby ? -1 : 1, 0);
+            else if (pbz !== bz) normal = new BABYLON.Vector3(0, 0, bz > pbz ? -1 : 1);
+            
+            return { 
+                hit: true, 
+                position: new BABYLON.Vector3(bx + 0.5, by + 0.5, bz + 0.5), 
+                blockPos: new BABYLON.Vector3(bx, by, bz), 
+                normal: normal 
+            };
+        }
+        
+        pos = pos.add(direction.scale(step));
+    }
+    
+    return { hit: false };
+}
+
+let highlightMesh = null;
+
+function showHighlight(scene, blockPos) {
+    if (highlightMesh) {
+        highlightMesh.dispose();
+    }
+    const box = BABYLON.MeshBuilder.CreateBox('highlight', { size: 1.02 }, scene);
+    box.position = new BABYLON.Vector3(blockPos.x + 0.5, blockPos.y + 0.5, blockPos.z + 0.5);
+    box.material = null;
+    const emissiveMat = new BABYLON.StandardMaterial('highlightMat', scene);
+    emissiveMat.emissiveColor = new BABYLON.Color3(1, 1, 1);
+    emissiveMat.disableLighting = true;
+    box.material = emissiveMat;
+    highlightMesh = box;
+}
+
+function hideHighlight() {
+    if (highlightMesh) {
+        highlightMesh.dispose();
+        highlightMesh = null;
+    }
+}
+
+// Initialize the game
+function initGame() {
+    engine = new BABYLON.Engine(canvas, true);
+    scene = new BABYLON.Scene(engine);
+    
+    // Sky color (not used when skybox is present)
+    scene.clearColor = new BABYLON.Color4(0.39, 0.58, 0.86, 1);
+    
+    // Setup lighting
+    const hemiLight = new BABYLON.HemisphericLight('hemi', new BABYLON.Vector3(0, 1, 0), scene);
+    hemiLight.intensity = 0.7;
+    
+    const dirLight = new BABYLON.DirectionalLight('dir', new BABYLON.Vector3(-1, -2, -1), scene);
+    dirLight.position = new BABYLON.Vector3(20, 40, 20);
+    dirLight.intensity = 0.8;
+    
+    // Create player
+    const spawnX = Math.floor(worldSize / 2);
+    const spawnZ = Math.floor(worldSize / 2);
+    let spawnY = 0;
+    for (let y = worldSize * 2; y >= 0; y--) {
+        if (getBlock(blocksMap, spawnX, y, spawnZ)) {
+            spawnY = y + 3;
+            break;
+        }
+    }
+    
+    player = new Player(spawnX, spawnY, spawnZ);
+    
+    // Camera setup
+    const camera = new BABYLON.FreeCamera('camera', new BABYLON.Vector3(0, 0, 0), scene);
+    camera.setTarget(new BABYLON.Vector3(0, 0, 1));
+    camera.setInputsManager(new BABYLON.FreeCameraInputsManager(camera));
+    const inputs = camera.inputs;
+    inputs.add('mouse', new BABYLON.FreeCameraMouseInput());
+    inputs.add('keyboard', new BABYLON.FreeCameraKeyboardMotionInput());
+    
+    // Remove default keyboard controls (we use our own)
+    const keyboardMotionInput = camera.inputs['keyboard'];
+    if (keyboardMotionInput) {
+        keyboardMotionInput.attachControl(canvas, { noPreventDefault: false });
+    }
+    
+    // Update camera position from player each frame
+    camera.position = player.getCameraPosition();
+    camera.target = player.getCameraTarget();
+    
+    // Build the world mesh
+    buildWorldMeshes(scene);
+    
+    // Add fog for atmosphere
+    scene.fogMode = BABYLON.Scene.FOGMODE_EXP;
+    scene.fogDensity = 0.012;
+    scene.fogColor = new BABYLON.Color3(0.7, 0.8, 1.0);
+    
+    let mouseDown = false;
+    let lastBreakTime = 0;
+    const BREAK_COOLDOWN = 200; // ms between block breaks
+    
+    canvas.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        if (document.pointerLockElement !== canvas) {
+            canvas.requestPointerLock();
+            return;
+        }
+        
+        mouseDown = true;
+        const now = Date.now();
+        
+        if (e.button === 0 && now - lastBreakTime > BREAK_COOLDOWN) { // Left click - break block
+            lastBreakTime = now;
+            
+            let hit = raycast(blocksMap, player.getEyePosition(), player.getLookDirection(), 6);
+            
+            // If horizontal raycast misses (e.g., looking above terrain), cast downward to find ground
+            if (!hit.hit) {
+                const eyePos = player.getEyePosition();
+                const downDir = new BABYLON.Vector3(0, -1, 0);
+                hit = raycast(blocksMap, eyePos, downDir, 20);
+            }
+            
+            if (hit.hit) {
+                const bp = hit.blockPos;
+                setBlock(blocksMap, bp.x, bp.y, bp.z, null);
+                
+                // Remove the mesh instance
+                removeBlockMesh(bp);
+                
+                // Rebuild world meshes to expose new adjacent blocks
+                buildWorldMeshes(scene);
+            }
+        } else if (e.button === 2) { // Right click - place block
+            let hit = raycast(blocksMap, player.getEyePosition(), player.getLookDirection(), 6);
+            
+            // If horizontal raycast misses, cast downward to find ground below
+            if (!hit.hit) {
+                const eyePos = player.getEyePosition();
+                const downDir = new BABYLON.Vector3(0, -1, 0);
+                hit = raycast(blocksMap, eyePos, downDir, 20);
+            }
+            
+            if (hit.hit) {
+                const placePos = new BABYLON.Vector3(
+                    hit.blockPos.x + hit.normal.x,
+                    hit.blockPos.y + hit.normal.y,
+                    hit.blockPos.z + hit.normal.z
+                );
+                
+                // Don't place inside player - check AABB overlap
+                const px = player.position.x;
+                const py = player.position.y;
+                const pz = player.position.z;
+                const pw = 0.3; // player half-width
+                
+                const blockMinX = placePos.x, blockMaxX = placePos.x + 1;
+                const blockMinY = placePos.y, blockMaxY = placePos.y + 1;
+                const blockMinZ = placePos.z, blockMaxZ = placePos.z + 1;
+                
+                let xOverlap = (px + pw > blockMinX && px - pw < blockMaxX);
+                const playerBottom = py - player.height;
+                const playerTop = py;
+                // Use small epsilon to allow touching without overlap
+                let yOverlap = (playerBottom < blockMaxY - 0.001 && blockMinY < playerTop + 0.001);
+                let zOverlap = (pz + pw > blockMinZ && pz - pw < blockMaxZ);
+                
+                if (xOverlap && yOverlap && zOverlap) {
+                    return; // Blocked by player collision
+                }
+                
+                setBlock(blocksMap, placePos.x, placePos.y, placePos.z, BLOCK_TYPES[currentBlockTypeIndex]);
+                
+                // Add mesh for placed block using instancing
+                addBlockMesh(placePos, BLOCK_TYPES[currentBlockTypeIndex]);
+            }
+        }
+    });
+    
+    canvas.addEventListener('mouseup', (e) => {
+        mouseDown = false;
+    });
+    
+    canvas.addEventListener('mouseleave', () => {
+        mouseDown = false;
+    });
+    
+    // Block highlight on hover
+    canvas.addEventListener('mousemove', (e) => {
+        const hit = raycast(blocksMap, player.getEyePosition(), player.getLookDirection(), 6);
+        if (hit.hit) {
+            showHighlight(scene, hit.blockPos);
+        } else {
+            hideHighlight();
+        }
+    });
+    
+    // Prevent context menu
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+    
+    // Block type selection with number keys
+    document.addEventListener('keydown', (e) => {
+        const num = parseInt(e.key);
+        if (num >= 1 && num <= 5) {
+            currentBlockTypeIndex = num - 1;
+            updateBlockSelector();
+        }
+    });
+    
+    // Game loop
+    engine.runRenderLoop(() => {
+        player.update(engine.getDeltaTime() / 1000);
+        
+        // Update camera position from player
+        camera.position = player.getCameraPosition();
+        camera.target = player.getCameraTarget();
+        
+        scene.render();
+    });
+    
+    window.addEventListener('resize', () => {
+        engine.resize();
+    });
+    
+    // Expose state for testing
+    window.__state = {
+        player: player,
+        blocks: blocksMap,
+        camera: camera,
+        currentBlockTypeIndex: () => currentBlockTypeIndex
+    };
+}
+
+// Start the game
+const worldSize = 64;
+blocksMap = generateTerrain(worldSize);
+initGame();

@@ -1,0 +1,8 @@
+# Workspace config for the Minecraft-clone demo.
+#
+# required_python: bare `python` on this machine resolves to an UNRELATED
+# project's virtual environment (Carlos's paid work). PROMPT.md says so in bold,
+# and run 7 obeyed it — but run 8, given the identical prompt, ran bare `python`
+# five times anyway, and it WORKED, because that venv happens to have Playwright.
+# Prose does not survive a compaction; this does. See duende/env_guard.py.
+required_python = "C:\\Users\\carlo\\code\\Brainstorm\\Duende\\sandbox\\mc_env\\Scripts\\python.exe"

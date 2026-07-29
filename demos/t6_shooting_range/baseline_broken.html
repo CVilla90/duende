@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FPS Shooting Range</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; }
+  canvas { width: 100%; height: 100%; display: block; }
+
+  /* Crosshair */
+  #crosshair {
+    position: fixed; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none; z-index: 10;
+    width: 24px; height: 24px;
+  }
+  #crosshair::before, #crosshair::after {
+    content: ''; position: absolute; background: rgba(255,255,255,0.8);
+  }
+  #crosshair::before { width: 2px; height: 24px; left: 11px; top: 0; }
+  #crosshair::after  { width: 24px; height: 2px; top: 11px; left: 0; }
+
+  /* Hit counter */
+  #hud {
+    position: fixed; top: 20px; right: 30px;
+    color: #fff; font-family: monospace; font-size: 28px;
+    text-shadow: 0 0 8px rgba(0,0,0,0.9); z-index: 10;
+    pointer-events: none; text-align: right;
+  }
+  #hud span { color: #ff4444; font-weight: bold; font-size: 36px; }
+
+  /* Hit marker flash */
+  #hitmarker {
+    position: fixed; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none; z-index: 11; opacity: 0;
+    font-size: 32px; color: #ff4444; font-family: monospace;
+    transition: opacity 0.1s;
+  }
+  #hitmarker.show { opacity: 1; }
+
+  /* Start prompt */
+  #prompt {
+    position: fixed; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    color: #fff; font-family: monospace; font-size: 20px;
+    text-align: center; z-index: 20; pointer-events: none;
+    background: rgba(0,0,0,0.6); padding: 30px 50px; border-radius: 12px;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="renderCanvas"></canvas>
+<div id="crosshair"></div>
+<div id="hud">HITS <span id="hitCount">0</span></div>
+<div id="hitmarker">✕</div>
+<div id="prompt">Click anywhere to start<br><small>WASD move · Mouse look · Click shoot</small></div>
+
+<script src="https://cdn.babylonjs.com/babylon.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  // ── Globals ────────────────────────────────────────────────
+  const canvas = document.getElementById("renderCanvas");
+  const engine = new BABYLON.Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
+  let scene, camera, hitCount = 0;
+  const targets = [];          // each: { mesh, originalColor, flashTime }
+  const keys = {};             // key down map
+  let isLocked = false;
+
+  // ── Scene setup ────────────────────────────────────────────
+  scene = new BABYLON.Scene(engine);
+  scene.clearColor = new BABYLON.Color3(0.15, 0.18, 0.25);
+  scene.ambientColor = new BABYLON.Color3(0.3, 0.3, 0.35);
+
+  // Camera (FPS style)
+  camera = new BABYLON.ArcRotateCamera("cam", -Math.PI / 2, Math.PI / 2.2, 18,
+    new BABYLON.Vector3(0, 2, 0), scene);
+  camera.attachControl(canvas, true);
+  camera.lowerBetaLimit = 0.1;
+  camera.upperBetaLimit = Math.PI / 2 - 0.1;
+  // Disable automatic wheel zoom so click only shoots
+  camera.wheelPrecision = 0;
+
+  // Lights
+  const hemi = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), scene);
+  hemi.intensity = 0.5;
+  hemi.diffuse = new BABYLON.Color3(0.7, 0.7, 0.8);
+
+  const dir = new BABYLON.DirectionalLight("dir", new BABYLON.Vector3(-1, -2, -1), scene);
+  dir.intensity = 0.8;
+  dir.position = new BABYLON.Vector3(20, 40, 20);
+
+  // Shadows
+  const shadowGen = new BABYLON.ShadowGenerator(1024, dir);
+  shadowGen.useBlurExponentialShadowMap = true;
+
+  // ── Materials ──────────────────────────────────────────────
+  const floorMat = new BABYLON.StandardMaterial("floorMat", scene);
+  floorMat.diffuseColor = new BABYLON.Color3(0.25, 0.25, 0.3);
+  floorMat.specularColor = new BABYLON.Color3(0.1, 0.1, 0.1);
+
+  const wallMat = new BABYLON.StandardMaterial("wallMat", scene);
+  wallMat.diffuseColor = new BABYLON.Color3(0.45, 0.42, 0.38);
+
+  const targetBaseMat = new BABYLON.StandardMaterial("targetMat", scene);
+  targetBaseMat.diffuseColor = new BABYLON.Color3(0.85, 0.15, 0.15);
+  targetBaseMat.emissiveColor = new BABYLON.Color3(0, 0, 0);
+
+  const targetFlashMat = new BABYLON.StandardMaterial("targetFlash", scene);
+  targetFlashMat.diffuseColor = new BABYLON.Color3(1, 1, 0.5);
+  targetFlashMat.emissiveColor = new BABYLON.Color3(1, 0.9, 0.3);
+
+  // ── Environment ────────────────────────────────────────────
+  // Floor
+  const floor = BABYLON.MeshBuilder.CreateBox("floor", { width: 40, height: 0.2, depth: 40 }, scene);
+  floor.position.y = -0.1;
+  floor.material = floorMat;
+  floor.receiveShadows = true;
+
+  // Walls (back wall for targets, two side walls)
+  const backWall = BABYLON.MeshBuilder.CreateBox("backWall", { width: 40, height: 8, depth: 0.2 }, scene);
+  backWall.position = new BABYLON.Vector3(0, 4, -19.9);
+  backWall.material = wallMat;
+
+  const leftWall = BABYLON.MeshBuilder.CreateBox("leftWall", { width: 0.2, height: 8, depth: 40 }, scene);
+  leftWall.position = new BABYLON.Vector3(-19.9, 4, 0);
+  leftWall.material = wallMat;
+
+  const rightWall = BABYLON.MeshBuilder.CreateBox("rightWall", { width: 0.2, height: 8, depth: 40 }, scene);
+  rightWall.position = new BABYLON.Vector3(19.9, 4, 0);
+  rightWall.material = wallMat;
+
+  // ── Targets ────────────────────────────────────────────────
+  const targetPositions = [
+    new BABYLON.Vector3(-6, 4, -19.5),
+    new BABYLON.Vector3(0, 4, -19.5),
+    new BABYLON.Vector3(6, 4, -19.5)
+  ];
+
+  targetPositions.forEach((pos) => {
+    // Main cylinder body (red circle seen from front)
+    const tMesh = BABYLON.MeshBuilder.CreateCylinder("target", {
+      height: 0.3, diameterTop: 2.4, diameterBottom: 2.4, tessellation: 32
+    }, scene);
+    tMesh.position = pos.clone();
+    tMesh.rotation.z = Math.PI / 2;
+    tMesh.material = targetBaseMat;
+    shadowGen.addShadowCaster(tMesh);
+
+    // Bullseye ring
+    const ring = BABYLON.MeshBuilder.CreateTorus("ring", { diameter: 1.6, thickness: 0.15, tessellation: 32 }, scene);
+    ring.position = pos.add(new BABYLON.Vector3(0, 0, 0.2));
+    ring.rotation.z = Math.PI / 2;
+    const ringMat = new BABYLON.StandardMaterial("ringMat", scene);
+    ringMat.diffuseColor = new BABYLON.Color3(1, 1, 1);
+    ring.material = ringMat;
+
+    // Inner bullseye
+    const inner = BABYLON.MeshBuilder.CreateTorus("inner", { diameter: 0.7, thickness: 0.12, tessellation: 32 }, scene);
+    inner.position = pos.add(new BABYLON.Vector3(0, 0, 0.2));
+    inner.rotation.z = Math.PI / 2;
+    const innerMat = new BABYLON.StandardMaterial("innerMat", scene);
+    innerMat.diffuseColor = new BABYLON.Color3(1, 0.3, 0.1);
+    inner.material = innerMat;
+
+    // Stand/pole
+    const pole = BABYLON.MeshBuilder.CreateCylinder("pole", { height: 2.5, diameterTop: 0.12, diameterBottom: 0.12 }, scene);
+    pole.position = pos.add(new BABYLON.Vector3(0, -1.25, 0));
+
+    targets.push({
+      mesh: tMesh,
+      ring: ring,
+      inner: inner,
+      pole: pole,
+      originalColor: targetBaseMat.diffuseColor.clone(),
+      originalEmissive: targetBaseMat.emissiveColor.clone(),
+      flashTime: 0,
+      hitAnimProgress: 0
+    });
+  });
+
+  // ── Pointer lock ───────────────────────────────────────────
+  const promptEl = document.getElementById("prompt");
+
+  canvas.addEventListener("click", () => {
+    if (!isLocked) {
+      canvas.requestPointerLock = canvas.requestPointerLock || canvas.mozRequestPointerLock;
+      canvas.requestPointerLock();
+    }
+  });
+
+  document.addEventListener("pointerlockchange", onLockChange);
+  document.addEventListener("mozpointerlockchange", onLockChange);
+
+  function onLockChange() {
+    isLocked = (document.pointerLockElement === canvas) ||
+               (document.mozPointerLockElement === canvas);
+    promptEl.style.display = isLocked ? "none" : "block";
+  }
+
+  // FPS mouse look: update camera rotation from pointer lock deltas
+  document.addEventListener("mousemove", (e) => {
+    if (!isLocked) return;
+    const dx = e.movementX || e.mozMovementX || 0;
+    const dy = e.movementY || e.mozMovementY || 0;
+    camera.alpha -= dx * 0.002;
+    camera.beta  += dy * 0.002;
+  });
+
+  // ── Keyboard input ─────────────────────────────────────────
+  window.addEventListener("keydown", (e) => { keys[e.code] = true; });
+  window.addEventListener("keyup",   (e) => { keys[e.code] = false; });
+
+  // ── Shooting ───────────────────────────────────────────────
+  const hitmarkerEl = document.getElementById("hitmarker");
+  const hitCountEl  = document.getElementById("hitCount");
+
+  function shoot() {
+    if (!isLocked) return;
+
+    // Ray from camera center
+    const origin = camera.position.clone();
+    const forward = camera.getDirection(new BABYLON.Vector3(0, 0, 1));
+    const ray = new BABYLON.Ray(origin, forward, 100);
+
+    // Build pickable list (targets + walls)
+    const pickables = targets.map((t) => t.mesh);
+
+    const hit = scene.pickWithRay(ray, (mesh) => {
+      return targets.some((t) => t.mesh === mesh || t.ring === mesh || t.inner === mesh);
+    });
+
+    if (hit.picked) {
+      // Find which target was hit
+      for (const t of targets) {
+        if (t.mesh === hit.pickedMesh || t.ring === hit.pickedMesh || t.inner === hit.pickedMesh) {
+          // Flash the target
+          t.flashTime = 0.35;
+          t.hitAnimProgress = 1.0;
+
+          hitCount++;
+          hitCountEl.textContent = hitCount;
+
+          // Hit marker flash
+          hitmarkerEl.classList.add("show");
+          setTimeout(() => hitmarkerEl.classList.remove("show"), 120);
+
+          // Knockback animation (mesh slides back)
+          break;
+        }
+      }
+    } else {
+      // Miss — create a small spark at the wall
+      const spark = BABYLON.MeshBuilder.CreateSphere("spark", { diameter: 0.15 }, scene);
+      spark.position = hit.pickedPoint.clone();
+      const sparkMat = new BABYLON.StandardMaterial("sparkMat", scene);
+      sparkMat.emissiveColor = new BABYLON.Color3(1, 0.8, 0.2);
+      spark.material = sparkMat;
+
+      // Fade out and remove
+      let life = 0.4;
+      const interval = engine.getDeltaTime() / 1000;
+      const anim = scene.registerBeforeRender(() => {
+        life -= engine.getDeltaTime() / 1000;
+        if (life <= 0) {
+          spark.dispose();
+          scene.unregisterBeforeRender(anim);
+        } else {
+          spark.scaling = new BABYLON.Vector3(life * 4, life * 4, life * 4);
+          sparkMat.emissiveColor = new BABYLON.Color3(life / 0.4, (life / 0.4) * 0.7, 0.1);
+        }
+      });
+    }
+  }
+
+  window.addEventListener("mousedown", (e) => {
+    if (isLocked && e.button === 0) shoot();
+  });
+
+  // ── Game loop ──────────────────────────────────────────────
+  let lastTime = performance.now();
+
+  scene.registerBeforeRender(() => {
+    const now = performance.now();
+    const dt = Math.min((now - lastTime) / 1000, 0.1); // cap at 100ms
+    lastTime = now;
+
+    // ── WASD movement ───────────────────────────────────────
+    const speed = 8 * dt;
+    const moveDir = new BABYLON.Vector3(0, 0, 0);
+
+    if (keys["KeyW"] || keys["ArrowUp"])    moveDir.z -= 1;
+    if (keys["KeyS"] || keys["ArrowDown"])   moveDir.z += 1;
+    if (keys["KeyA"] || keys["ArrowLeft"])   moveDir.x -= 1;
+    if (keys["KeyD"] || keys["ArrowRight"])  moveDir.x += 1;
+
+    if (moveDir.length() > 0) {
+      moveDir.normalize();
+      // Move relative to camera's horizontal direction
+      const camForward = camera.getDirection(new BABYLON.Vector3(0, 0, 1));
+      camForward.y = 0;
+      camForward.normalize();
+      const camRight = BABYLON.Vector3.Cross(camForward, new BABYLON.Vector3(0, 1, 0));
+      camRight.y = 0;
+      camRight.normalize();
+
+      const move = BABYLON.Vector3.Add(
+        BABYLON.Vector3.Scale(camForward, -moveDir.z * speed),
+        BABYLON.Vector3.Scale(camRight, moveDir.x * speed)
+      );
+      camera.position = BABYLON.Vector3.Add(camera.position, move);
+    }
+
+    // Clamp position inside the range
+    camera.position.x = BABYLON.Math.Clamp(camera.position.x, -18, 18);
+    camera.position.z = BABYLON.Math.Clamp(camera.position.z, -18, 18);
+    camera.position.y = 2; // keep eye height
+
+    // ── Target animations ───────────────────────────────────
+    for (const t of targets) {
+      // Flash decay
+      if (t.flashTime > 0) {
+        t.flashTime -= dt;
+        const flashIntensity = Math.max(0, t.flashTime / 0.35);
+        t.mesh.material.emissiveColor = new BABYLON.Color3(1 * flashIntensity, 0.9 * flashIntensity, 0.3 * flashIntensity);
+      } else {
+        t.mesh.material.emissiveColor = t.originalEmissive.clone();
+      }
+
+      // Hit knockback + recovery
+      if (t.hitAnimProgress > 0) {
+        t.hitAnimProgress -= dt * 2;
+        const progress = Math.max(0, t.hitAnimProgress);
+        const shake = Math.sin(progress * 30) * progress * 0.15;
+        t.mesh.position.x += shake * dt;
+
+        // Push the target slightly away from its original X position
+        const origX = targetPositions[targets.indexOf(t)].x;
+        const offset = (t.mesh.position.x - origX);
+        // Spring back toward original
+        const springForce = -(t.mesh.position.x - origX) * 3 * dt;
+        t.mesh.position.x += springForce;
+
+        if (progress <= 0) {
+          t.hitAnimProgress = 0;
+          t.mesh.position.x = origX;
+        }
+      }
+    }
+  });
+
+  // ── Engine render loop ─────────────────────────────────────
+  engine.runRenderLoop(() => {
+    scene.render();
+  });
+
+  window.addEventListener("resize", () => {
+    engine.resize();
+  });
+
+})();
+</script>
+</body>
+</html>
