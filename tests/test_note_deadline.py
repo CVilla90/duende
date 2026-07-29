@@ -240,3 +240,38 @@ def test_no_stop_callback_streams_to_completion():
     reply = _stream_backend(chunks).chat([{"role": "user", "content": "x"}])
     assert reply.cancelled is False
     assert reply.content == "ab"
+
+
+# ------------------------------------------------------------- the UI wiring
+def test_compaction_status_hooks_survive_a_full_cycle(tmp_path):
+    """on_compact_start now owns a ticking line instead of a static string.
+
+    Compaction runs mid-turn during long unattended work, so a crash in this
+    chrome would take down a run that was otherwise fine — and none of the UI
+    was covered before. Exercised in the real order the agent calls it.
+    """
+    from duende.cli import ConsoleUI
+    ui = ConsoleUI(Config(workspace=tmp_path), interactive=False)
+    ui.on_compact_start()
+    try:
+        for chars in (0, 400, 9000):
+            ui.on_note_progress(chars)
+        assert "2,250 tok" in ui._tool_last     # 9000 chars // 4
+    finally:
+        ui.on_compact(str(tmp_path / "note.md"), 0.81)
+    assert ui._status is None, "the status line was left running"
+
+
+def test_agent_routes_progress_to_the_ui_when_it_offers_the_hook(tmp_path):
+    """Optional hook, resolved by getattr — a UI without it must still work."""
+    from duende.agent import Agent
+
+    class Bare:                       # no on_note_progress at all
+        pass
+
+    class Rich:
+        def on_note_progress(self, chars): ...
+
+    cfg = Config(workspace=tmp_path)
+    assert Agent(cfg, None, Bare())._note_progress is None
+    assert Agent(cfg, None, Rich())._note_progress is not None

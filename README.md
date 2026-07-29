@@ -177,7 +177,7 @@ Duende/
   requirements.txt
   duende/            ← the package (see ARCHITECTURE.md for the map)
   skills/            ← 11 seed skills; copied into a workspace's .duende/skills/
-  tests/             ← 510 harness unit tests (FakeBackend, no Ollama needed)
+  tests/             ← 512 harness unit tests (FakeBackend, no Ollama needed)
   demos/             ← finished things the agent built, kept as evidence
   sandbox/           ← disposable playground the agent works in during evals
 ```

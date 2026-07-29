@@ -1020,7 +1020,7 @@ is why `clean_note()` splits on `</think>`; the behaviour was first recorded
 The cheap win, if this ever needs to be fast, is a **non-reasoning
 `utility_model`** — not a think toggle. Recorded so nobody re-derives it.
 
-### Shipped (498 → 510 tests)
+### Shipped (498 → 512 tests)
 
 - **`cfg.note_timeout`** (180s) — a wall-clock ceiling on one draft, past which
   the mechanical note is persisted instead. Deliberately generous: this is a
