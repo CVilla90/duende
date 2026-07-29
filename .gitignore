@@ -61,6 +61,16 @@ sandbox/mc_accept/*.png
 duende-website/
 
 # ---------------------------------------------------------------------------
+# Promo/satire assets for the website, which is itself ignored above. Nothing in
+# the harness references them. The benchmark chart is a joke (its own footnotes
+# say "Methodology: vibes" and "Source: trust me bro") and a chart travels
+# without its footnotes the moment someone screenshots it — so it stays out of
+# a public repo where it would read as a claim.
+# ---------------------------------------------------------------------------
+trust_me_bro_benchmark.png
+trust_me_bro_benchmark_thumb.png
+
+# ---------------------------------------------------------------------------
 # Agent scratch inside demos.
 #
 # A run writes throwaway probes beside the deliverable — the minecraft demo

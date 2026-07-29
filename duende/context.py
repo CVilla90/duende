@@ -18,8 +18,10 @@ layers, responsibility in one — ARCHITECTURE.md §5).
 from __future__ import annotations
 
 import datetime as _dt
+import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, NamedTuple
 
 from .config import Config
 from .llm import ChatBackend
@@ -156,19 +158,32 @@ def force_files_section(note: str, files: list[str]) -> str:
     return "\n".join(out).strip()
 
 
-def mechanical_note(messages: list[dict[str, Any]]) -> str:
-    """Fallback note when the utility model is unavailable: harness-extracted."""
+def mechanical_note(messages: list[dict[str, Any]], why: str = "unavailable") -> str:
+    """Fallback note when the utility model did not produce one: harness-extracted.
+
+    `why` is stated in the note itself. A stub that does not say why it is a
+    stub reads, next session, like a session where nothing happened — and the
+    difference between "the drafter timed out" and "the agent achieved nothing"
+    is the whole value of the note.
+    """
     task = next(
         (m.get("content", "") for m in messages if m.get("role") == "user"), ""
     )[:600]
     files_md = "\n".join(f"- {f}" for f in files_touched(messages)) or "- (none recorded)"
     return (
         f"## Task\n{task}\n\n## Observed (facts)\n"
-        "- (note drafter unavailable — state not summarized)\n\n"
+        f"- (note drafter {why} — state not summarized; the files below are the "
+        "harness's own record and ARE reliable)\n\n"
         "## Hypotheses (UNVERIFIED)\n- (none recorded)\n\n"
         f"## Files touched\n{files_md}\n\n"
         "## Next steps\n- Re-read the files above and continue the task."
     )
+
+
+class NoteDraft(NamedTuple):
+    text: str        # "" when the drafter produced nothing usable
+    status: str      # drafted | partial | timeout | error | no drafter | skipped
+    seconds: float
 
 
 class ContextManager:
@@ -180,6 +195,7 @@ class ContextManager:
         self.session_id = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         self.last_fill = 0.0  # fraction of num_ctx, from the last real count
         self.compactions = 0
+        self.last_note_status = ""  # how the most recent draft ended, for the UI
 
     # -------------------------------------------------------------- gauges
     def observe(self, prompt_tokens: int) -> None:
@@ -209,30 +225,117 @@ class ContextManager:
     def note_path(self) -> Path:
         return self.cfg.workspace / ".duende" / "notes" / f"{self.session_id}.md"
 
-    def write_note(self, messages: list[dict[str, Any]], reason: str) -> str:
-        """Draft + persist the checkpoint note. Crash-safe: never raises."""
-        note = ""
+    def _draft_note(
+        self,
+        messages: list[dict[str, Any]],
+        on_progress: Callable[[int], None] | None = None,
+    ) -> NoteDraft:
+        """Run the note drafter under a wall-clock deadline, off the main thread.
+
+        Two things this buys, both of which were missing and both measured on
+        2026-07-29 while chasing "quitting looks frozen":
+
+        1. **Ctrl+C works.** On Windows a KeyboardInterrupt raised while the
+           main thread sits in a blocking socket read is not delivered until
+           that read returns — sent at 2.0s, delivered at 30.2s in a controlled
+           test. So the `except KeyboardInterrupt` that has always guarded the
+           exit handoff could not fire during the only wait it existed to
+           escape. Polling `join(0.2)` from the main thread cuts delivery to
+           0.2s, which is what makes "Ctrl+C skips" a true statement.
+        2. **It ends.** Nothing bounded a draft except the backend's 600s HTTP
+           timeout. A drafter that ruminates (measured: 9,299 chars of thinking
+           for a 344-char note) is indistinguishable from a wedged one.
+
+        The worker is a daemon: if it outlives the deadline it cannot hold up
+        exit, and `stop` unwinds it cooperatively at the next chunk.
+        """
+        t0 = time.monotonic()
+        limit = self.cfg.note_timeout
+        deadline = t0 + limit if limit > 0 else float("inf")
+        transcript = render_transcript(messages, self.cfg.note_transcript_cap)
+        box: dict[str, Any] = {"reply": None, "error": None}
+        streamed = [0]
+
+        def _tick(piece: str) -> None:
+            streamed[0] += len(piece)
+            if on_progress:
+                on_progress(streamed[0])
+
+        def _run() -> None:
+            try:
+                box["reply"] = self.utility.chat(  # type: ignore[union-attr]
+                    [{"role": "user",
+                      "content": NOTE_PROMPT.format(transcript=transcript)}],
+                    on_content=_tick, on_thinking=_tick,
+                    stop=lambda: time.monotonic() > deadline,
+                )
+            except BaseException as e:   # noqa: BLE001 — a worker must never escape
+                box["error"] = e
+
+        worker = threading.Thread(
+            target=_run, name="duende-note-drafter", daemon=True
+        )
+        worker.start()
+        # +5s grace: `stop` is only polled when a chunk arrives, so a drafter
+        # still in prompt-eval at the deadline needs a moment to notice.
+        while worker.is_alive() and time.monotonic() < deadline + 5.0:
+            worker.join(0.2)
+        elapsed = time.monotonic() - t0
+
+        reply = box["reply"]
+        if reply is None:
+            return NoteDraft(
+                "", "timed out" if worker.is_alive() else "errored", elapsed
+            )
+        note = clean_note(reply.content)
+        if not note:
+            return NoteDraft(
+                "", "timed out" if reply.cancelled else "returned nothing", elapsed
+            )
+        # The drafter may only guess at this; the harness knows.
+        note = force_files_section(note, files_touched(messages))
+        return NoteDraft(note, "partial" if reply.cancelled else "drafted", elapsed)
+
+    def write_note(
+        self,
+        messages: list[dict[str, Any]],
+        reason: str,
+        on_progress: Callable[[int], None] | None = None,
+    ) -> str:
+        """Draft + persist the checkpoint note. Crash-safe: never raises —
+        except a Ctrl+C, which is re-raised AFTER the note is on disk.
+
+        That exception matters. Mid-run (compaction) a Ctrl+C means "interrupt
+        this turn" and must reach the turn handler; on the way out it means
+        "don't wait for the prose". Both callers want the same thing first:
+        the mechanical note, which is free, needs no model, and carries the one
+        section the harness knows for certain — the files that were modified.
+        Skipping the write entirely, which is what used to happen, threw that
+        away to save nothing.
+        """
+        draft = NoteDraft("", "no drafter", 0.0)
+        interrupted = False
         if self.utility is not None:
             try:
-                transcript = render_transcript(messages, self.cfg.note_transcript_cap)
-                reply = self.utility.chat(
-                    [{"role": "user", "content": NOTE_PROMPT.format(transcript=transcript)}]
-                )
-                note = clean_note(reply.content)
-                if note:
-                    # The drafter may only guess at this; the harness knows.
-                    note = force_files_section(note, files_touched(messages))
+                draft = self._draft_note(messages, on_progress)
+            except KeyboardInterrupt:
+                draft, interrupted = NoteDraft("", "skipped by user", 0.0), True
             except Exception:
-                note = ""
-        if not note:
-            note = mechanical_note(messages)
+                draft = NoteDraft("", "errored", 0.0)
+        self.last_note_status = draft.status
+        note = draft.text or mechanical_note(messages, draft.status)
         try:
             self.note_path.parent.mkdir(parents=True, exist_ok=True)
             stamp = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            took = f", {draft.status} in {draft.seconds:.0f}s" if draft.seconds else \
+                   f", {draft.status}"
             with self.note_path.open("a", encoding="utf-8") as f:
-                f.write(f"\n---\n### {stamp} — {reason} (ctx {self.last_fill:.0%})\n\n{note}\n")
+                f.write(f"\n---\n### {stamp} — {reason} "
+                        f"(ctx {self.last_fill:.0%}{took})\n\n{note}\n")
         except OSError:
             pass  # a note we can't persist must not kill the turn
+        if interrupted:
+            raise KeyboardInterrupt
         return note
 
     # ----------------------------------------------------------- compaction
@@ -241,6 +344,7 @@ class ContextManager:
         messages: list[dict[str, Any]],
         reason: str = "watermark",
         task: str | None = None,
+        on_progress: Callable[[int], None] | None = None,
     ) -> tuple[list[dict[str, Any]], str]:
         """Note-first compaction. Returns (new_messages, note_text).
 
@@ -252,7 +356,7 @@ class ContextManager:
         current turn's user request — rides the bridge VERBATIM, because the
         note's paraphrase of it is not a substitute.
         """
-        note = self.write_note(messages, reason)
+        note = self.write_note(messages, reason, on_progress)
 
         start = max(1, len(messages) - self.cfg.compact_keep_msgs)
         while start > 1 and messages[start].get("role") == "tool":

@@ -40,6 +40,7 @@ class ChatReply:
     stats: ChatStats = field(default_factory=ChatStats)
     thinking_truncated: bool = False  # cut off for runaway reasoning
     content_truncated: bool = False   # cut off for runaway deliberation
+    cancelled: bool = False           # caller's stop() asked us to bail early
 
     def to_message(self) -> dict[str, Any]:
         msg: dict[str, Any] = {"role": "assistant", "content": self.content}
@@ -58,6 +59,7 @@ class ChatBackend(Protocol):
         tools: list[dict[str, Any]] | None = None,
         on_content: Callable[[str], None] | None = None,
         on_thinking: Callable[[str], None] | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> ChatReply: ...
 
 
@@ -92,7 +94,19 @@ class OllamaBackend:
         tools: list[dict[str, Any]] | None = None,
         on_content: Callable[[str], None] | None = None,
         on_thinking: Callable[[str], None] | None = None,
+        stop: Callable[[], bool] | None = None,
     ) -> ChatReply:
+        """`stop` is a cooperative cancel, polled once per streamed chunk.
+
+        It bounds a generation the CALLER has stopped wanting — the note
+        drafter under a deadline, today's only user. Cooperative, so the stream
+        closes properly and whatever already arrived is kept, instead of
+        orphaning a thread holding a pooled connection. It is polled per CHUNK,
+        so it cannot interrupt prompt-eval: nothing streams during those
+        seconds (measured 10.1s to first token on a cold utility model), and a
+        stop() that turns true there is only observed once the first chunk
+        lands. Bounding THAT window is the caller's job, not the backend's.
+        """
         payload: dict[str, Any] = {
             "model": self.model,
             "messages": messages,
@@ -119,6 +133,9 @@ class OllamaBackend:
                     f"Ollama returned {resp.status_code}: {resp.text[:500]}"
                 )
             for line in resp.iter_lines():
+                if stop is not None and stop():
+                    reply.cancelled = True
+                    break
                 if not line.strip():
                     continue
                 chunk = json.loads(line)

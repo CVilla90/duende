@@ -35,7 +35,7 @@ def test_silent_when_no_interpreter_is_declared():
 
 # ------------------------------------------------------------- the live command
 def test_blocks_the_exact_command_from_run_8():
-    r = block_reason(cfg(), r"cd C:\Users\carlo\code\x; python verify_final.py 2>&1")
+    r = block_reason(cfg(), r"cd C:\Users\dev\code\x; python verify_final.py 2>&1")
     assert r is not None
     assert REQUIRED in r, "the reason must name the interpreter to use instead"
 
@@ -72,7 +72,7 @@ def test_allows_the_required_interpreter():
 
 def test_allows_any_explicitly_pathed_interpreter():
     for cmd in (
-        r"C:\Users\carlo\code\Brainstorm\Duende\sandbox\mc_env\Scripts\python.exe x.py",
+        r"C:\Users\dev\code\Brainstorm\Duende\sandbox\mc_env\Scripts\python.exe x.py",
         r".\venv\Scripts\python.exe -m pytest",
         r"& 'C:\tools\env\Scripts\python.exe' verify.py",
         "./venv/bin/python -m pytest tests -q",

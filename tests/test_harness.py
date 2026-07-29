@@ -33,7 +33,7 @@ class FakeBackend:
         self.model = "fake"
         self.think = None
 
-    def chat(self, messages, tools=None, on_content=None, on_thinking=None):
+    def chat(self, messages, tools=None, on_content=None, on_thinking=None, stop=None):
         assert self.replies, "script exhausted — agent looped more than expected"
         return self.replies.pop(0)
 
@@ -45,8 +45,10 @@ class FakeUtility:
         self.note = note
         self.calls = 0
 
-    def chat(self, messages, tools=None, on_content=None, on_thinking=None):
+    def chat(self, messages, tools=None, on_content=None, on_thinking=None, stop=None):
         self.calls += 1
+        if on_content:
+            on_content(self.note)
         return ChatReply(content=self.note)
 
 

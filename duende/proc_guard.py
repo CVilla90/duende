@@ -57,8 +57,21 @@ _BY_ID = re.compile(r"-Id\b", re.IGNORECASE)
 
 # Get-Process <name> | Stop-Process — the name lives on the LEFT of the pipe,
 # so the Stop-Process clause alone looks innocent.
+#
+# The intermediate stages matter. This rail's first version required Stop-Process
+# to be the very next segment, and a run died on:
+#
+#     Get-Process python | Where-Object { $_.Id -ne $PID } | Stop-Process -Force
+#
+# `[^|]*` cannot cross a pipe, so one filter stage between the two halves was
+# enough to slip past — the agent killed every python process on the machine,
+# including itself, and the log ends mid-command. The `$_.Id -ne $PID` even looks
+# like a safety check; it excludes the PowerShell child's own PID, not the
+# agent's. Any number of stages is allowed through now, bounded by `;` so the
+# match cannot span two separate statements.
 _PIPED_KILL = re.compile(
-    r"\bGet-Process\b(?P<sel>[^|]*)\|\s*(?:Stop-Process|kill)\b", re.IGNORECASE
+    r"\bGet-Process\b(?P<sel>[^|;]*)\|(?:[^|;]*\|)*?\s*(?:Stop-Process|kill)\b",
+    re.IGNORECASE,
 )
 
 # Windows: taskkill /IM <image name>. /PID is the precise form.

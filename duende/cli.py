@@ -15,6 +15,7 @@ import json
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -74,6 +75,7 @@ class ConsoleUI:
         self._request_active = False
         self._req_seq = 0
         self._composing = False
+        self._note_chars = 0                # note drafter progress, for compaction
 
     # ---------------------------------------------------------------- hooks
     def on_request_start(self) -> None:
@@ -317,12 +319,20 @@ class ConsoleUI:
             )
 
     def on_compact_start(self) -> None:
+        # Same drafter, same wait, same question — so the same ticking line.
+        # This one runs mid-turn, where a still screen during a long
+        # unattended run is exactly when a supervisor reaches for taskkill.
         self._stop_status()
         self._end_stream()
-        self._status = console.status(
-            "[magenta]⛁ compacting — writing checkpoint note to disk…[/magenta]"
-        )
-        self._status.start()
+        self._note_chars = 0
+        self._tool_label = "⛁ compacting"
+        self._tool_last = "writing checkpoint note to disk"
+        self._tool_t0 = time.monotonic()
+        self._start_tool_status()
+
+    def on_note_progress(self, chars: int) -> None:
+        self._note_chars = chars
+        self._tool_last = f"note drafted: {chars // 4:,} tok"
 
     def on_compact(self, note_path: str, fill_before: float) -> None:
         self._stop_status()
@@ -432,7 +442,8 @@ def _cmd_clear(agent, ui, last, arg):
 
 @_register(["/compact"], "/compact", "checkpoint note to disk + prune old turns NOW")
 def _cmd_compact(agent, ui, last, arg):
-    note = agent.compact_now()
+    with drafting_status("⛁ compacting…", agent.cfg.note_timeout) as prog:
+        note = agent.compact_now(on_progress=prog)
     if note is None:
         console.print("[yellow]no context manager active[/yellow]")
         return
@@ -442,11 +453,13 @@ def _cmd_compact(agent, ui, last, arg):
 
 @_register(["/note"], "/note", "write a checkpoint note to disk (no pruning)")
 def _cmd_note(agent, ui, last, arg):
-    note = agent.note_now()
+    with drafting_status("✍ writing checkpoint note…", agent.cfg.note_timeout) as prog:
+        note = agent.note_now(on_progress=prog)
     if note is None:
         console.print("[yellow]no context manager active[/yellow]")
         return
-    console.print(f"[dim]checkpoint → {agent.ctx.note_path}[/dim]")
+    console.print(f"[dim]checkpoint ({agent.ctx.last_note_status}) → "
+                  f"{agent.ctx.note_path}[/dim]")
     console.print(note, style="dim", markup=False)
 
 
@@ -549,18 +562,77 @@ def _handle_slash(line: str, agent: Agent, ui: ConsoleUI, last: TurnResult | Non
     return True
 
 
+def _draft_line(label: str, elapsed: float, chars: int, limit: float) -> str:
+    """The one line a user reads while a note is being drafted.
+
+    It has to answer "is this working or is it wedged?" without them knowing
+    what a note drafter is — so: seconds spent, the ceiling it cannot pass,
+    proof that tokens are arriving, and the way out. A bare animated spinner
+    (what the exit handoff used to be) proves only that rich is still running.
+    """
+    cap = f"/{limit:.0f}s max" if limit > 0 else ""
+    made = f" · {chars // 4:,} tok" if chars else " · waiting for first token"
+    return f"[dim]{label} {elapsed:.0f}s{cap}{made} · Ctrl+C skips[/dim]"
+
+
+@contextmanager
+def drafting_status(label: str, limit: float):
+    """Ticking status line around a blocking note draft.
+
+    Yields the `on_progress` callback to hand the drafter. Ticks from a daemon
+    thread, exactly like the tool-call and thinking spinners — the note draft
+    was the last long wait in the harness with a static line.
+    """
+    t0 = time.monotonic()
+    chars = [0]
+    stop = threading.Event()
+    # rich allows one live display at a time; if something upstream still owns
+    # it we lose the spinner, never the note. The note is the point.
+    try:
+        status = console.status(_draft_line(label, 0.0, 0, limit))
+        status.start()
+    except Exception:
+        status = None
+
+    def _tick() -> None:
+        while not stop.wait(0.4):
+            try:
+                status.update(
+                    _draft_line(label, time.monotonic() - t0, chars[0], limit)
+                )
+            except Exception:
+                return  # display torn down mid-update — ticker's job is done
+
+    if status is not None:
+        threading.Thread(target=_tick, daemon=True).start()
+    try:
+        yield lambda n: chars.__setitem__(0, n)
+    finally:
+        stop.set()
+        if status is not None:
+            status.stop()
+
+
 def _write_exit_handoff(agent: Agent) -> None:
     """Session end = checkpoint: the next session auto-loads plan + latest
-    note into its system prompt, so 'continue' just works. Best-effort and
-    interruptible — Ctrl+C skips it."""
+    note into its system prompt, so 'continue' just works.
+
+    Bounded by cfg.note_timeout and genuinely interruptible — see
+    ContextManager._draft_note for why "interruptible" needed work to be true.
+    A Ctrl+C still leaves the mechanical note on disk; only the prose is lost.
+    """
     if agent.ctx is None or agent.session.tool_calls == 0:
         return
+    t0 = time.monotonic()
     try:
-        with console.status("[dim]✍ writing handoff note…[/dim]"):
-            agent.note_now()
-        console.print(f"[dim]handoff → {agent.ctx.note_path}[/dim]")
+        with drafting_status("✍ writing handoff note…", agent.cfg.note_timeout) as prog:
+            agent.note_now(reason="session end", on_progress=prog)
+        console.print(f"[dim]handoff ({agent.ctx.last_note_status}, "
+                      f"{time.monotonic() - t0:.0f}s) → {agent.ctx.note_path}[/dim]")
     except KeyboardInterrupt:
-        console.print("[dim](handoff note skipped)[/dim]")
+        # The mechanical note was already persisted before this reached us.
+        console.print(f"[dim](drafter skipped — checkpoint still written → "
+                      f"{agent.ctx.note_path})[/dim]")
     except Exception:
         pass
 

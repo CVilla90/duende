@@ -56,6 +56,24 @@ class Config:
     ctx_gauge_at: float = 0.60         # show [ctx: NN%] in tool results past this
     note_transcript_cap: int = 12000   # chars of transcript fed to the note drafter
     utility_num_ctx: int = 8192        # ctx for the utility (note-taker) model
+    # Wall-clock ceiling on ONE note draft, after which the harness stops
+    # waiting and persists the mechanical note instead. This is a FREEZE GUARD,
+    # not a latency target: a human's patience is served by the ticking status
+    # line and a Ctrl+C that works, so the ceiling should sit above any healthy
+    # draft. Measured 2026-07-29 on target hardware, six drafts off a 12k
+    # transcript with the brain resident: 39 / 49 / 71 / 80 / 97 / 107s — a 2.7x
+    # spread, because 96% of the output is thinking the note then discards, and
+    # its length varies run to run. 180s clears the worst of those; a lower bar
+    # would cut healthy drafts, which costs the prose for nothing. Nothing
+    # bounded this at all before — the backend's 600s HTTP timeout was the only
+    # floor, and 600s of a static spinner reads as a freeze. 0 = unbounded.
+    #
+    # Measured and REJECTED: think=False on the drafter to skip the reasoning.
+    # qwen3:4b does not skip it, it relabels it — 12–23k chars of chain-of-
+    # thought in the CONTENT channel (which is why clean_note() splits on
+    # </think>), and 60% SLOWER: 146s mean vs 92s. The cheap win, if this ever
+    # needs to be fast, is a non-reasoning utility_model, not a think toggle.
+    note_timeout: float = 180.0
 
     # --- permissions ----------------------------------------------------------
     # "auto" (default): safe-classified commands run silently, the rest prompt.

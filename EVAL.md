@@ -34,7 +34,7 @@ Every run of the eval ladder gets a row. Success = harness-verified where possib
 | 2026-07-19 | qwen3.6:35b | **off** | T3 | 6 | 0 | 2,104 | 41.3 | ✅ | A/B vs think-default T3 (Session 1): identical 6-step surgical trajectory, 303 vs 358 out tok. **Verdict: the 35B doesn't dither — think-default is fine; think-off is a mild latency trim on easy tasks, not a win.** |
 | 2026-07-19 | qwen3.6:35b | default | T6 base | 13 | 0 | 11,248 | 35.7 | ❌ | **No skills.** Wrote PLAN.md unprompted, 368-line index.html, then "verified" by node STRING-CHECKS on its own file. Independent headless grade: canvas+HUD render but **1 console error** (`Scalar.Clamp` API misuse) — shipped broken while claiming success. The verification gap, demonstrated. |
 | 2026-07-19 | qwen3.6:35b | default | T6 skilled | 11+8 | 0 | 14,290 | ~37 | ✅ | **Skills seeded.** FIRST action = `use_skill(babylonjs-poc)`; built 223-line index.html from the playbook; followed `verify-web-app` (wrote check_page.py). Runner env killed it twice (external cap, not agent); the RESUME re-oriented from its own files, ran the check, **caught a real `ReferenceError` (undeclared crosshair var — a path only reachable after pointer-lock+shoot, which the independent grader's blind click missed), fixed it, re-verified → PASS.** Verify→catch→fix→re-verify, closed by the skill. |
-| 2026-07-22 | qwen3.6:35b | default | T9 push | 12 | 1 | 3,836 | 34.5 | ✅ | **First real push to personal GitHub.** init→set personal identity→feature branch→commit→personal remote→push. Guard HARD-BLOCKED a quoted `git config user.email "..."` (value ≠ allowed email), model dropped the quotes and recovered. Independently verified: commit authored `carlosavillah90@gmail.com` (personal, ZERO work), branch `feature/initial` (not main), `refs/heads/feature/initial` landed on `git@github-personal:CVilla90/duende-t9-demo`. |
+| 2026-07-22 | qwen3.6:35b | default | T9 push | 12 | 1 | 3,836 | 34.5 | ✅ | **First real push to personal GitHub.** init→set personal identity→feature branch→commit→personal remote→push. Guard HARD-BLOCKED a quoted `git config user.email "..."` (value ≠ allowed email), model dropped the quotes and recovered. Independently verified: commit authored by the PERSONAL email (zero work identity), branch `feature/initial` (not main), `refs/heads/feature/initial` landed on `git@github-personal:CVilla90/duende-t9-demo`. |
 
 **T6 A/B verdict: skills work.** Same model, same prompt: without skills → plausible-but-broken output + fake verification; with skills → correct API usage (tighter code, zero errors) + REAL browser verification, self-initiated via progressive disclosure. The knowledge-injection thesis (ARCHITECTURE §1.6) survives its first contact.
 
@@ -319,7 +319,7 @@ only the harness differed.
     remote→push (PR deferred: needs `gh auth switch --user CVilla90` + a `main` base).
     **12 steps / 11 tools / 1 fail / ctx 12% / 1,344 out tok.** Independently
     verified (not the agent's word): commit `13b62fb` authored
-    `Carlos Villa <carlosavillah90@gmail.com>` (personal, **zero** work identity),
+    `Carlos Villa <personal email>` (personal, **zero** work identity),
     repo-local email personal, branch `feature/initial` (NOT main), `git ls-remote`
     shows `refs/heads/feature/initial` on GitHub. **Guard fired live & correctly:**
     step 2 ran `git config user.email "..."` WITH literal quotes → value ≠ allowed
@@ -969,3 +969,92 @@ ticks them**. It now counts ticks.
    comment asserting it was canonical while the sign was wrong.
 4. **Whatever grades the work needs a negative control as much as the work
    does.** Four gates now exist purely to catch a lying grader.
+
+---
+
+## Session 14 — the exit that looked like a freeze (2026-07-29)
+
+Not a run. A **usability report from real use**, which turned out to sit on top
+of three separate faults, none of which any of the 498 tests could see:
+
+> *"When I manually hit Ctrl+C and it starts writing the closing handoff, it
+> stays like that for a long time and I don't know if it will simply take
+> minutes to complete or if it's actually frozen."*
+
+### What was measured, before anything was changed
+
+| Question | Method | Answer |
+|---|---|---|
+| How long does a handoff note take? | six real drafts, 12k transcript, brain resident | **39 / 49 / 71 / 80 / 97 / 107s** — a 2.7x spread |
+| Where does the time go? | count the streamed channels | **9,299 chars of thinking → a 344-char note.** 96% is reasoning the note discards, and its length is what varies |
+| What bounded it? | read the code | nothing but the backend's **600s** HTTP timeout |
+| Does Ctrl+C escape it? | controlled test, real socket | **no.** Sent at 2.0s, delivered at **30.2s** — only when the read returned |
+
+The third row is the interesting one. `_write_exit_handoff` has always had an
+`except KeyboardInterrupt` branch printing *"(handoff note skipped)"*. On Windows
+an interrupt raised while the main thread sits in a blocking socket read is not
+delivered until that read returns — so **the handler could not fire during the
+only wait it existed to escape.** It read as working code and was unreachable.
+Same test with the call moved off the main thread and a polling `join(0.2)`:
+delivered at **2.0s**, lag 0.05s.
+
+And the status line was `console.status("✍ writing handoff note…")` — a static
+string. Every other long wait in this harness ticks elapsed seconds. This one
+animated a spinner over a silent 100-second model call, which is exactly the
+information a user does *not* need: an animation proves rich is running, not
+that progress is happening.
+
+### A hypothesis, measured and rejected
+
+96% of the cost being discarded reasoning suggests an obvious win: turn thinking
+off for the drafter. **It is 60% slower.** qwen3:4b does not skip the reasoning,
+it relabels it — 12–23k chars of chain-of-thought in the CONTENT channel (which
+is why `clean_note()` splits on `</think>`; the behaviour was first recorded
+2026-07-19 and is unchanged):
+
+```
+    think=None    71.3s   106.8s    96.8s      mean  91.6s
+    think=False  145.9s   190.1s   104.4s      mean 146.8s   (leaked, all 3)
+```
+
+The cheap win, if this ever needs to be fast, is a **non-reasoning
+`utility_model`** — not a think toggle. Recorded so nobody re-derives it.
+
+### Shipped (498 → 510 tests)
+
+- **`cfg.note_timeout`** (180s) — a wall-clock ceiling on one draft, past which
+  the mechanical note is persisted instead. Deliberately generous: this is a
+  *freeze guard*, not a latency target, and a bar that cuts healthy drafts costs
+  the prose for nothing. 0 = unbounded.
+- **`ChatBackend.chat(stop=...)`** — a cooperative cancel polled per chunk, so a
+  timed-out draft closes its stream and keeps what arrived, rather than
+  orphaning a thread on a pooled connection.
+- **The draft runs off the main thread**, which is what makes "Ctrl+C skips"
+  true rather than merely printed.
+- **A Ctrl+C now costs only the prose.** It used to skip the whole note; the
+  mechanical note is free, needs no model, and carries the one section that was
+  never a model guess — the files the harness itself watched being modified. It
+  is written first, then the interrupt is re-raised, so mid-run (compaction) it
+  still reaches the turn handler as "interrupt this turn".
+- **Every note-drafting wait ticks** elapsed / ceiling / tokens / the way out:
+  `✍ writing handoff note… 41s/180s max · 2,150 tok · Ctrl+C skips`. Shared by
+  the exit handoff, `/note`, `/compact` and automatic compaction.
+- **The note header records how it was produced** — `drafted in 49s`,
+  `timed out in 180s`, `skipped by user` — and a stub says so in its body. A
+  stub that does not say why it is a stub reads, next session, like a session
+  where nothing happened.
+
+### Findings
+
+1. **A test suite cannot see a wait.** 498 tests were green across the entire
+   life of this bug. Every one of them called the drafter through a fake that
+   returned instantly, so the suite measured the logic and never the experience.
+   The three faults were found by *timing the real thing* and by *sending a real
+   interrupt* — neither of which any unit test was ever going to do.
+2. **An error handler that has never fired is not known to work.** The
+   `except KeyboardInterrupt` looked like the feature. Reachability is a claim
+   like any other, and this one was false on the platform it shipped on.
+3. **An animation is not a progress report.** The harness already had the rule
+   ("no dead air") and the machinery (ticker threads on tool calls and thinking)
+   — and still left the *longest* single wait showing a spinner and no number.
+   The rule was satisfied in letter by the one place it mattered least.

@@ -16,10 +16,11 @@ from duende.config import Config
 from duende.env_guard import block_reason as env_block_reason
 from duende.proc_guard import block_reason
 
-# Verbatim from demos/minecraft_clone/.duende/trace/20260725-203104.jsonl,
-# the last command run 9 ever executed.
+# From demos/minecraft_clone/.duende/trace/20260725-203104.jsonl, the last
+# command run 9 ever executed. Verbatim in SHAPE — only the home directory in
+# the interpreter path is genericised, and nothing here depends on it.
 KILLER = (
-    r"C:\Users\carlo\code\Brainstorm\Duende\sandbox\mc_env\Scripts\python.exe "
+    r"C:\Users\dev\code\Brainstorm\Duende\sandbox\mc_env\Scripts\python.exe "
     r"-m http.server 8321 --directory . > server.log 2>&1 & Start-Sleep -Seconds 1; "
     r"curl.exe -s -o nul http://localhost:8321/index.html; "
     r"Stop-Process -Name python -Force -ErrorAction SilentlyContinue"
@@ -61,7 +62,7 @@ def test_env_guard_would_have_let_the_killer_through(cfg: Config):
     `Stop-Process` clause. It passed the guard and killed the harness. One rail
     cannot cover another rail's hazard just because they share a command line.
     """
-    cfg.required_python = r"C:\Users\carlo\code\Brainstorm\Duende\sandbox\mc_env\Scripts\python.exe"
+    cfg.required_python = r"C:\Users\dev\code\Brainstorm\Duende\sandbox\mc_env\Scripts\python.exe"
 
     assert env_block_reason(cfg, KILLER) is None       # env_guard is satisfied
     assert block_reason(cfg, KILLER) is not None       # proc_guard is not
@@ -143,3 +144,34 @@ def test_a_guard_that_crashes_is_worse_than_one_that_misses(cfg: Config):
     """Never raise, whatever it is handed."""
     for junk in ["\x00\x00", "Stop-Process -Name", "taskkill /IM", "pkill", "|" * 500]:
         block_reason(cfg, junk)  # must not raise
+
+
+# ------------------------------------------- regression: intermediate stages
+#
+# A run died on the first of these. The original _PIPED_KILL required
+# Stop-Process to be the segment immediately after Get-Process, and `[^|]*`
+# cannot cross a pipe — so a single filter stage in the middle walked straight
+# through the rail and killed the agent along with every other python process.
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Get-Process python | Where-Object { $_.Id -ne $PID } | Stop-Process -Force",
+        "Get-Process python -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID } | Stop-Process -Force",
+        "Get-Process uvicorn | Select-Object -First 1 | Where-Object {$_.CPU -gt 0} | Stop-Process",
+        "Get-Process python | ? { $_.CPU } | kill",
+    ],
+)
+def test_a_filter_stage_does_not_smuggle_a_kill_by_name(cfg: Config, command: str):
+    assert block_reason(cfg, command) is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Get-Process -Id 99 | Where-Object {$_.CPU -gt 0} | Stop-Process",  # by PID: fine
+        "Get-Process python | Select-Object Id, Name",                      # no kill at all
+        "Get-Process python; echo done | Stop-Process -Id 4",               # separate statements
+    ],
+)
+def test_widening_the_pipe_match_did_not_create_false_positives(cfg: Config, command: str):
+    assert block_reason(cfg, command) is None

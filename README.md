@@ -59,7 +59,12 @@ so it wraps up sub-tasks cleanly. Notes are archived, never deleted.
 launched in the same workspace auto-loads the plan + latest note into its system
 prompt — so you can close the terminal, come back tomorrow, and just say
 "continue". For someone else's handoff doc, say "continue — read HANDOFF.md
-first" and it reads it before acting.
+first" and it reads it before acting. That note is drafted by the helper model,
+which takes real time (39–107s measured), so the wait is **bounded** by
+`note_timeout` and **skippable**: the line ticks
+`✍ writing handoff note… 41s/180s max · 2,150 tok · Ctrl+C skips`, and a Ctrl+C
+costs you only the prose — the checkpoint, including the list of files actually
+modified, is written either way.
 
 **Under supervision:** every turn, tool call, nudge, and compaction is appended
 live to `.duende/trace/<session>.jsonl` — tail it from another terminal to watch
@@ -130,8 +135,12 @@ venv\Scripts\python -m duende -p "list the files here and summarize the project"
 
 Model reasoning is hidden behind a `✨ thinking…` spinner by default; `/thinking show`
 streams it dim. Something on screen is ALWAYS animating while Duende works —
-thinking, `✨ composing…` (tool-call generation), `⚡ run_command 47s · <live output>`,
-`⛁ compacting…` — so a still screen means genuinely wedged.
+`✨ thinking… ~430 tok · 12s`, `✨ composing…` (tool-call generation),
+`⚡ run_command 47s · <live output>`, `⛁ compacting… 8s · 225 tok` — so a still
+screen means genuinely wedged. Every one of them carries **elapsed seconds and a
+number that moves**, which an animation alone does not: the exit handoff spun a
+pretty spinner over a silent 100-second model call for weeks, and "is it working
+or is it stuck?" is not a question a spinner can answer.
 
 **Permissions**: `duende [auto] ❯` — auto mode runs safe-classified commands
 silently and asks for the rest via single-keypress menus (dangerous commands always
@@ -168,7 +177,7 @@ Duende/
   requirements.txt
   duende/            ← the package (see ARCHITECTURE.md for the map)
   skills/            ← 11 seed skills; copied into a workspace's .duende/skills/
-  tests/             ← 491 harness unit tests (FakeBackend, no Ollama needed)
+  tests/             ← 510 harness unit tests (FakeBackend, no Ollama needed)
   demos/             ← finished things the agent built, kept as evidence
   sandbox/           ← disposable playground the agent works in during evals
 ```

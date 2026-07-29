@@ -42,6 +42,8 @@ class UI(Protocol):
     def on_iteration(self, i: int, prompt_tokens: int, num_ctx: int) -> None: ...
     def on_compact_start(self) -> None: ...
     def on_compact(self, note_path: str, fill_before: float) -> None: ...
+    # Optional (agent guards with getattr): chars streamed by the note drafter.
+    def on_note_progress(self, chars: int) -> None: ...
 
 
 @dataclass
@@ -268,20 +270,37 @@ class Agent:
     def clear(self) -> None:
         self.messages = self.messages[:1]
 
-    def compact_now(self) -> str | None:
+    def compact_now(
+        self, on_progress: Callable[[int], None] | None = None
+    ) -> str | None:
         """Manual /compact: checkpoint + prune, regardless of watermark."""
         if self.ctx is None:
             return None
         self.messages, note = self.ctx.compact(
-            self.messages, reason="manual /compact", task=self._task or None
+            self.messages, reason="manual /compact", task=self._task or None,
+            on_progress=on_progress or self._note_progress,
         )
         return note
 
-    def note_now(self) -> str | None:
-        """Manual /note: checkpoint to disk without pruning anything."""
+    def note_now(
+        self, reason: str = "manual /note",
+        on_progress: Callable[[int], None] | None = None,
+    ) -> str | None:
+        """Checkpoint to disk without pruning anything (/note, session exit)."""
         if self.ctx is None:
             return None
-        return self.ctx.write_note(self.messages, "manual /note")
+        return self.ctx.write_note(
+            self.messages, reason, on_progress or self._note_progress
+        )
+
+    @property
+    def _note_progress(self) -> Callable[[int], None] | None:
+        """Optional UI hook: how many chars the note drafter has streamed.
+
+        A drafting note is the longest wait in the harness with nothing else on
+        screen; a rising count is the difference between "working" and "wedged".
+        """
+        return getattr(self.ui, "on_note_progress", None)
 
     # ------------------------------------------------------------------ turn
     def run_turn(self, user_input: str) -> TurnResult:
@@ -330,7 +349,9 @@ class Agent:
             if self.ctx and self.ctx.should_compact(dirty=bool(self._dirty)):
                 fill_before = self.ctx.last_fill
                 self.ui.on_compact_start()
-                self.messages, _ = self.ctx.compact(self.messages, task=self._task)
+                self.messages, _ = self.ctx.compact(
+                    self.messages, task=self._task, on_progress=self._note_progress
+                )
                 result.compactions += 1
                 self.session.compactions += 1
                 self.ui.on_compact(str(self.ctx.note_path), fill_before)

@@ -6,7 +6,9 @@
 # PowerShell 5.1 a native exe's stderr write becomes a NativeCommandError, which
 # under 'Stop' terminates this script and kills the run with it (happened once).
 # Separate streams, default 'Continue', python -u so the log is live not buffered.
-$root = 'C:\Users\carlo\code\Brainstorm\Duende'
+# Derived from this script's own location (it lives in <root>/sandbox), so the
+# committed file carries no machine's absolute paths — same rule as launch_run.ps1.
+$root = Split-Path -Parent $PSScriptRoot
 
 # The isolated run venv FIRST on PATH, so `python`/`pip`/`pytest`/`alembic` inside
 # run_command resolve there and never to the work venv that owns bare `python`.

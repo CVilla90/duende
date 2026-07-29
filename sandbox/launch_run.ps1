@@ -53,6 +53,13 @@ if (Test-Path $toml) {
     $m = [regex]::Match((Get-Content -Raw $toml), 'required_python\s*=\s*"([^"]+)"')
     if ($m.Success) {
         $req = $m.Groups[1].Value -replace '\\\\', '\'
+        # A workspace may declare its interpreter relative to the repo root, so
+        # the committed config carries no machine's absolute paths. Resolve here
+        # rather than at the call site: this is the only place that touches the
+        # value as a real path (env_guard only ever quotes it in a message).
+        if (-not [System.IO.Path]::IsPathRooted($req)) {
+            $req = Join-Path $root $req
+        }
         $reqDir = Split-Path -Parent $req
         if (Test-Path $reqDir) {
             $env:PATH = "$reqDir;" + $env:PATH

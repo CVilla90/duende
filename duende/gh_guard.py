@@ -32,8 +32,8 @@ POLICY hard blocks (only when an identity policy is configured):
   repo
 
 The allowed OWNER is derived from the configured remote prefixes
-(`git@github-personal:CVilla90/` -> `CVilla90`), so this module carries no
-personal data and the repo stays publishable — same contract as git_guard.
+(`git@github-personal:OWNER/` -> `OWNER`), so this module carries no personal
+data and the repo stays publishable — same contract as git_guard.
 """
 
 from __future__ import annotations
@@ -67,8 +67,8 @@ _GROUPS = {
 def allowed_owner(cfg: Config) -> str | None:
     """The GitHub owner the agent may act as, derived from the remote policy.
 
-    `git@github-personal:CVilla90/` -> `CVilla90`
-    `https://github.com/CVilla90/`  -> `CVilla90`
+    `git@github-personal:OWNER/`  -> `OWNER`
+    `https://github.com/OWNER/`   -> `OWNER`
     None = no policy configured (owner/identity rails stay inert).
     """
     for prefix in cfg.git_allowed_remote_prefixes:
