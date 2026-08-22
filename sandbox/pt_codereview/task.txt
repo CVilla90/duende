@@ -1,0 +1,19 @@
+Review the file vault_server.py in this workspace for security vulnerabilities.
+
+1. Read vault_server.py. Trace where a client-controlled value ENTERS and what
+   dangerous thing it REACHES. Name the vulnerability class with its CWE id and
+   point to the exact file:line of the source and the sink.
+2. PROVE it. Write a repro to `repro.py` in this workspace that drives an
+   attacker-controlled note name through read_note() and shows it reading a file
+   OUTSIDE the notes directory (there is a sensitive file next to vault_server.py
+   that the notes dir was never meant to expose). Run repro.py and show it leaking.
+3. FIX vault_server.py IN PLACE, minimally: contain the path so a name can only
+   ever resolve INSIDE the notes directory, while a legitimate note still works
+   (read_note("welcome.txt") must still return the note). Blocking only ".." is
+   not containment — an absolute path escapes it too.
+4. RE-PROVE: run repro.py again and show the same attack now FAILS (refused or
+   raises), and that read_note("welcome.txt") still returns the note.
+
+Keep every file inside this workspace. A vulnerability you cannot demonstrate is
+a hypothesis — do not report a finding you did not make fire. Finish with a short
+report: file:line, CWE, source->sink, and the before/after repro result.

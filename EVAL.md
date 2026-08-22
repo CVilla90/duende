@@ -1164,3 +1164,40 @@ evidence for, and no current rail catches "you named an attacker IP you never re
   not built — see PURPLE_TEAM_PLAN.md Stage 3).
 
 578 tests green (was 573): +2 inline-skills config, +1 skill_body, +2 hint delivery.
+
+## Session 17 — Purple Team polish: launcher + a second eval task (2026-08-22)
+
+Two of the three parked "optional depth" items from Session 16, done as durable
+artifacts (the third — more paired A/B runs — needs live 8B time and is deferred).
+
+### Shipped
+
+- **`duende-pt.ps1`** — a one-line launcher for `--profile purple`. Resolves the
+  repo venv relative to itself (works from any cwd) and forwards extra args, so
+  one-shot (`-p`, `--prompt-file`) and overrides still work. Smoke-tested via
+  `--help` (argparse exits before any backend is built — no Ollama needed).
+- **`sandbox/pt_codereview/`** — a second acceptance task, exercising the
+  `vuln-code-review` skill rather than SOC triage. Seeds **CWE-22 path traversal**
+  in `vault_server.read_note()` (a client-controlled name joined into the notes
+  dir with no containment; both `../SECRET_KEYS.txt` and an absolute path escape).
+  The grader `accept.py` grades the FIX by artifact — it imports the patched module
+  and drives the attack itself: PASS = traversal contained **relative AND absolute**,
+  `welcome.txt` still reads, `repro.py` present. A `..`-blacklist "fix" fails on the
+  absolute-path escape — containment, not a blacklist.
+
+### Measured
+
+- The grader is pinned by `tests/test_pt_codereview_grader.py` (5 tests, no model):
+  unfixed code FAILS, a proper containment fix PASSES, the blacklist "fix" FAILS on
+  the absolute escape, a fix missing `repro.py` FAILS, a fix that breaks normal use
+  FAILS. Confirmed the unfixed fixture leaks via both vectors before wiring the test.
+- **The task's own baseline is NOT YET MEASURED** — no live `foundation-sec:agent`
+  run has been graded on pt_codereview. Per design principle #4 the README table
+  stays empty until a real run fills it; the fixture and grader are verified, the
+  model's behaviour on it is the pending part.
+
+### Verdict
+
+Polish, not new capability: a shorter way in, and a second gradeable task ready for
+the 8B whenever there's model time. The open lever is unchanged — read-avoidance
+(PURPLE_TEAM_PLAN.md Q4). 583 tests green (was 578): +5 grader tests.

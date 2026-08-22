@@ -42,7 +42,7 @@ leans on the harness far harder than qwen does.
 |---|---|
 | Persona / purpose | **Both / general** — full purple team: find weaknesses *and* fix/harden/triage; all tools. |
 | Depth (eventual) | **All three tiers** — run → reliable → good-at-the-job. |
-| Launch | **`--profile purple` flag + `/profile` live-switch.** Optional `duende-pt` alias later. |
+| Launch | **`--profile purple` flag + `/profile` live-switch + `duende-pt.ps1` shortcut** (shipped Session 17). |
 | Enhance vs fork | **Enhance** — one codebase, a first-class `profile` concept. |
 | Banner | `Duende v0.1.0 · Purple Team` (middot, matching the banner's existing `·`). |
 
@@ -208,6 +208,16 @@ security task runs end-to-end.
       unwritten-file latch (Stage 3) both fixed live. Final pass: **578 tests green**.
 - **Done:** documented; all tests green; two end-to-end runs recorded (EVAL 15: rails,
   EVAL 16: the A/B). Not pushed — Carlos's call (push over `github-personal`, never `gh`).
+
+### Stage 5 — Polish  *(optional depth from Session 16)* — ▶ PARTIAL 2026-08-22
+- [x] `duende-pt.ps1` launcher (one line for `--profile purple`; forwards args; venv
+      resolved relative to the script). README Profiles section documents it.
+- [x] Second eval task `sandbox/pt_codereview/` — `vuln-code-review` skill, seeded
+      **CWE-22** path traversal, artifact-based grader pinned by 5 tests. Baseline on
+      the live 8B **not yet measured** (README table honestly empty).
+- [ ] More paired A/B runs (Session 16 is n=1/cell) — needs live `foundation-sec:agent`
+      time; deferred, not required for the branch to be usable.
+- **Done so far:** launcher + second task, **583 tests green** (was 578). Not pushed.
 
 ---
 
