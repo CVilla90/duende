@@ -1,0 +1,21 @@
+# Foundation-Sec-1.1-8B with a plain Llama-3 CHAT template (interactive Q&A,
+# no tools). Optional — Duende drives the :agent tag; this one is for talking
+# to the model directly. Build:
+#   ollama create foundation-sec:chat -f scripts/Modelfile.foundation-sec-chat
+FROM hf.co/fdtn-ai/Foundation-Sec-1.1-8B-Instruct-Q4_K_M-GGUF:latest
+
+TEMPLATE """{{- range $i, $_ := .Messages }}
+{{- $last := eq (len (slice $.Messages $i)) 1 }}<|start_header_id|>{{ .Role }}<|end_header_id|>
+
+{{ .Content }}<|eot_id|>
+{{- if $last }}<|start_header_id|>assistant<|end_header_id|>
+
+{{ end }}
+{{- end }}"""
+
+PARAMETER stop "<|start_header_id|>"
+PARAMETER stop "<|end_header_id|>"
+PARAMETER stop "<|eot_id|>"
+PARAMETER stop "<|eom_id|>"
+PARAMETER stop "<|end_of_text|>"
+PARAMETER temperature 0.3

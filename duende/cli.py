@@ -25,7 +25,7 @@ from rich.markup import escape
 
 from . import __version__, reaper
 from .agent import Agent, TurnResult
-from .config import Config, load_config, persist_allowlist_token
+from .config import Config, PROFILES, load_config, persist_allowlist_token
 from .context import ContextManager
 from .llm import OllamaBackend
 from .permissions import PermissionDecision, PermissionRequest, RISK_DANGER
@@ -36,7 +36,7 @@ console = Console(highlight=False, soft_wrap=True)
 
 BANNER = r"""
      .-.
-    (o o)   Duende v{version}
+    (o o)   Duende v{version}{subtitle}
     | O \   brain: {model}   ctx: {ctx}   workspace: {ws}
      \   \  Enter=send · Ctrl+J=newline · Shift+Tab=auto/manual · /help
       `~~~'
@@ -643,6 +643,7 @@ def repl(agent: Agent, ui: ConsoleUI) -> None:
     cfg = agent.cfg
     console.print(BANNER.format(
         version=__version__, model=cfg.brain_model,
+        subtitle=f" · {cfg.subtitle}" if cfg.subtitle else "",
         ctx=f"{cfg.num_ctx:,}", ws=cfg.workspace,
     ), style="bold yellow", markup=False)
     session = build_session(cfg.workspace, cfg)
@@ -748,6 +749,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="one-shot: read the prompt from this file. Prefer it "
                              "for long eval prompts — a shell mangles quotes and "
                              "newlines on the way to -p")
+    parser.add_argument("--profile", choices=sorted(PROFILES), default=None,
+                        help="brain profile: coding (default, qwen generalist) or "
+                             "purple (Foundation-Sec cybersecurity 8B)")
     parser.add_argument("--model", help="override brain model tag")
     parser.add_argument("--workspace", type=Path, help="workspace root (default: cwd)")
     parser.add_argument("--num-ctx", type=int, dest="num_ctx")
@@ -770,7 +774,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             parser.error(str(e))
 
-    cfg = load_config(args.workspace)
+    cfg = load_config(args.workspace, profile=args.profile)
     if args.model:
         cfg.brain_model = args.model
     if args.num_ctx:

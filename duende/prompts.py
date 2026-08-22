@@ -13,9 +13,27 @@ import platform
 import re
 from .config import Config
 
+# Persona intro — the ONLY part of the system prompt that differs by profile.
+# `coding` is byte-for-byte the original line (a regression test pins it); the
+# shared loop/rules/plan sections below apply to every persona. Stage 2 adds
+# purple-specific rules (paths, severity); Stage 1 is the identity only.
+PERSONA_INTROS: dict[str, str] = {
+    "coding": (
+        "You are Duende, an autonomous coding agent running locally on {os_name} "
+        "(shell: PowerShell). Your workspace is: {workspace}"
+    ),
+    "purple": (
+        "You are Duende (Purple Team), an autonomous cybersecurity agent running "
+        "locally on {os_name} (shell: PowerShell). Your workspace is: {workspace} "
+        "You work both sides of security: you FIND weaknesses (reconnaissance, log "
+        "and vulnerability analysis, reasoning about how an attacker moves) AND you "
+        "FIX them (hardening, detections, patches, incident write-ups) - the same "
+        "tools that read a log also build the remediation."
+    ),
+}
+
 SYSTEM_TEMPLATE = """\
-You are Duende, an autonomous coding agent running locally on {os_name} \
-(shell: PowerShell). Your workspace is: {workspace}
+{persona_intro}
 
 You work in a loop: think briefly, call ONE tool, observe its result, then decide \
 the next step. Repeat until the task is fully done, then answer in plain text.
@@ -180,9 +198,13 @@ def _load_resume(cfg: Config) -> str:
 
 
 def build_system_prompt(cfg: Config) -> str:
-    return SYSTEM_TEMPLATE.format(
+    persona = getattr(cfg, "persona", "coding")
+    intro = PERSONA_INTROS.get(persona, PERSONA_INTROS["coding"]).format(
         os_name=f"{platform.system()} {platform.release()}",
         workspace=str(cfg.workspace),
+    )
+    return SYSTEM_TEMPLATE.format(
+        persona_intro=intro,
         git_policy_section=_git_policy(cfg),
         skills_section=_load_skills(cfg),
         memory_section=_load_memory(cfg),

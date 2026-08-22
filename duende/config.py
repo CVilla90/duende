@@ -26,6 +26,18 @@ class Config:
     utility_model: str = "qwen3:4b"
     keep_alive: str = "15m"
 
+    # --- profile / persona -------------------------------------------------
+    # A "profile" is a named STARTING BUNDLE of serving + persona settings
+    # (see PROFILES below): `coding` is the qwen generalist, `purple` is the
+    # Foundation-Sec cybersecurity brain. Selected by --profile or a workspace
+    # `profile = "..."`; the bundle is applied FIRST in load_config, then toml
+    # and env override individual fields (later wins) — a profile is a start,
+    # never a lock. `coding` == these dataclass defaults, so adding profiles
+    # cannot change qwen's behaviour (pinned by a regression test).
+    profile: str = "coding"
+    persona: str = "coding"   # selects the system-prompt persona (prompts.PERSONA_INTROS)
+    subtitle: str = ""        # banner subtitle, e.g. "Purple Team" ("" = none)
+
     # --- context & sampling -------------------------------------------------
     num_ctx: int = 32768
     # Qwen recommends 0.6/0.95 for thinking mode, 0.7/0.8 for non-thinking.
@@ -123,6 +135,26 @@ class Config:
     workspace: Path = field(default_factory=Path.cwd)
 
 
+# Brain profiles: a named starting bundle applied before toml/env. `coding` is
+# EMPTY on purpose — it means "the Config defaults above" (qwen3.6:35b), so the
+# profile machinery cannot alter the coding brain. `purple` swaps in the
+# Foundation-Sec-1.1-8B cybersecurity model (Llama-3.1 tool template, no
+# thinking channel). num_ctx=12288 is the measured largest that stays 100% GPU
+# on a 3070 Ti (8 GB); 14336 spills to CPU.
+PROFILES: dict[str, dict[str, object]] = {
+    "coding": {},
+    "purple": {
+        "brain_model": "foundation-sec:agent",
+        "temperature": 0.2,
+        "top_p": 0.9,
+        "think": False,
+        "num_ctx": 12288,
+        "persona": "purple",
+        "subtitle": "Purple Team",
+    },
+}
+
+
 def persist_allowlist_token(cfg: Config, token: str) -> Path:
     """'Always allow' from the permission menu: merge the token into the
     session allowlist AND write the FULL merged list to duende.toml.
@@ -162,18 +194,54 @@ def _apply_toml(cfg: Config, path: Path) -> None:
         data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError):
         return
-    valid = {f.name for f in fields(Config)}
+    # `profile` is selected via _toml_profile (it picks the bundle); excluding
+    # it here keeps cfg.profile == the chosen bundle name after the merge.
+    valid = {f.name for f in fields(Config)} - {"profile"}
     for key, value in data.items():
         if key in valid:
             setattr(cfg, key, value)
 
 
-def load_config(workspace: Path | None = None) -> Config:
+def _apply_profile(cfg: Config, profile: str) -> None:
+    """Apply a brain profile's bundle onto cfg. Unknown name = leave the coding
+    defaults (argparse constrains the CLI; a bad toml value falls back too)."""
+    overrides = PROFILES.get(profile)
+    if overrides is None:
+        return
+    cfg.profile = profile
+    for key, value in overrides.items():
+        setattr(cfg, key, value)
+
+
+def _toml_profile(path: Path) -> str | None:
+    """Peek ONLY the `profile` key from a toml file, to pick the bundle before
+    the full merge. Returns None if absent/unreadable/unknown."""
+    if not path.is_file():
+        return None
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return None
+    val = data.get("profile")
+    return val if isinstance(val, str) and val in PROFILES else None
+
+
+def load_config(workspace: Path | None = None, profile: str | None = None) -> Config:
     cfg = Config()
     if workspace:
         cfg.workspace = workspace.resolve()
-    # Resolution order, later wins: defaults -> user-home policy (the "always"
-    # git identity chosen via /git-setup) -> workspace duende.toml -> env vars.
+    # Pick the brain profile: explicit arg (CLI --profile) wins; else a
+    # `profile = "..."` in the workspace toml, then the user toml; else coding.
+    chosen = (
+        profile
+        or _toml_profile(cfg.workspace / "duende.toml")
+        or _toml_profile(USER_CONFIG_PATH)
+        or "coding"
+    )
+    _apply_profile(cfg, chosen)
+    # Resolution order, later wins: profile bundle -> user-home policy (the
+    # "always" git identity chosen via /git-setup) -> workspace duende.toml ->
+    # env vars. (Individual fields still override the bundle.)
     _apply_toml(cfg, USER_CONFIG_PATH)
     _apply_toml(cfg, cfg.workspace / "duende.toml")
     # Machine-local git policy via env — keeps the personal identity/remote OUT
