@@ -54,3 +54,10 @@ a multi-step remediation." The rails kept it *producing and getting nudged* (sal
 earned its keep every run) but cannot supply the *planning* to chain read → prove →
 fix → re-prove. Direct input to PURPLE_TEAM_PLAN.md Q4: a read-only *analysis* persona
 (triage/review-and-report) fits the 8B better than autonomous multi-step fixing.
+
+> **Note (Session 19):** after this 0/3, the purple profile was narrowed to a
+> **read-only analysis persona** (Q4 resolved) — it reports and recommends, it does
+> not apply an in-place fix. So this task's patch-grader is intentionally the *wrong*
+> measure for the current persona; pt_codereview is kept as the **documented
+> autonomous-remediation negative baseline** that motivated that decision. A
+> persona-aligned code-review task would grade a findings report, not a patch.

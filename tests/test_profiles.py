@@ -129,6 +129,16 @@ def test_purple_prompt_carries_the_measured_rules():
     assert "did not run" in purple or "not a done one" in purple  # run-it rule
 
 
+def test_purple_is_a_read_only_analysis_persona():
+    """Q4 (EVAL Session 18): the 8B can't sequence a multi-step fix, so the profile
+    is narrowed to investigate-and-report - it must NOT patch the code under review."""
+    purple = build_system_prompt(load_config_hermetic("purple"))
+    assert "READ-ONLY" in purple
+    assert "RECOMMENDATION" in purple              # a fix is recommended, not applied
+    assert "UNDER REVIEW" in purple                # don't edit the reviewed system
+    assert "READ before you conclude" in purple    # the read-avoidance rule
+
+
 def test_coding_prompt_has_no_security_block():
     coding = build_system_prompt(load_config_hermetic("coding"))
     assert "Security discipline" not in coding

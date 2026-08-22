@@ -1242,3 +1242,42 @@ far better than autonomous multi-step remediation — the fix→re-prove loop is
 its ceiling regardless of rails. Still Carlos's design call; now it has a second,
 harder-edged data point. 583 tests green; +1 papercut fix (raw docstring in the
 pt_codereview grader — an invalid `\S` escape warning).
+
+## Session 19 — Purple Team Q4 RESOLVED: read-only analysis persona (2026-08-22)
+
+Carlos's call on Q4 (given the Session 18 0/3): **narrow the purple profile to a
+read-only analysis persona** — investigate and REPORT; a human applies the fix.
+The 8B can't sequence a multi-step remediation, so we stop asking it to.
+
+### The change (purple-only; coding byte-for-byte unchanged)
+
+`prompts.py PERSONA_RULES["purple"]` rewritten:
+- Opens READ-ONLY: "investigate and REPORT, not change the system under review;
+  a fix is a RECOMMENDATION, do NOT edit the code/config UNDER REVIEW."
+- New **"READ before you conclude"** bullet — never report on a file whose bytes
+  you have not read this session (directly targets the read-avoidance).
+- Deliverable is ONE report (findings.md): per finding file:line, CWE, severity +
+  justification, recommended fix. Creating NEW artifacts (report, detection rule,
+  draft config) and verifying THOSE is authoring, not modifying — so triage-style
+  tasks still fit. `skills/vuln-code-review.md` step 4 aligned (recommend, don't apply).
+
+### Validation — no regression, and it READ the evidence
+
+Re-ran `pt_triage` (the previously-passing task) under the new persona:
+
+| Metric | Result |
+|---|---|
+| Grade | ✅ PASS (jail.local exists, parses, real sshd jail) |
+| Read the log | ✅ **read sample_auth.log twice** (was 2/5 across Session 16) |
+| Convergence | 15 steps, did not hit cap; salvaged 4, nudges leak×5/unwritten×2/verify×1 |
+
+n=1, so this is an encouraging signal on read-avoidance, not proof it's solved.
+`pt_codereview` stays as the documented autonomous-fix negative baseline (0/3,
+Session 18) — the read-only persona deliberately does not attempt an in-place fix,
+so its patch-grader is not the right measure for this persona (README notes this).
+
+### Verdict
+
+Q4 closed. The profile now plays to the 8B's strength (single-artifact analysis)
+and away from its ceiling (multi-step remediation). 584 tests green (+1: the
+read-only persona assertion). Coding profile untouched.

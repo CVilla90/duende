@@ -27,9 +27,11 @@ finding. Working code is not a place to guess — prove the flaw with a run.
    Seeing it fire is the difference between a finding and a false alarm. If you
    cannot reproduce it, say "suspected, unproven" and stop there.
 
-4. FIX minimally and RE-PROVE: parameterize the query, drop `shell=True` and
-   pass a list, canonicalize+contain the path, move the secret to env, add the
-   owner filter. Then run the repro again and show it now FAILS to exploit.
+4. RECOMMEND the minimal fix — do NOT apply it to the code under review (this is
+   a read-only analysis profile; a human applies it). Name the exact change:
+   parameterize the query, drop `shell=True` and pass a list, canonicalize+contain
+   the path, move the secret to env, add the owner filter. State how it would be
+   re-proven (re-run the repro; it should then FAIL to exploit).
 
 5. REPORT per finding: file:line, CWE, the source->sink path, the repro, the
    fix, and the re-run that proves it closed. Rank by exploitability, not count.

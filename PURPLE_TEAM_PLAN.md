@@ -201,6 +201,8 @@ security task runs end-to-end.
   ceiling is task LENGTH as well as read-avoidance. This tilts Q4 toward the
   **read-only *analysis* persona** (triage / review-and-report, human applies the fix)
   over autonomous multi-step remediation — still Carlos's call, now better evidenced.
+  **→ RESOLVED (Session 19):** Carlos chose the read-only persona; implemented and
+  validated (pt_triage still passes AND read the log twice). See Q4 below and EVAL 19.
 - **Risk:** low–medium — landed. Content + two measured harness fixes; the open finding
   is about the model's ceiling, not a defect in the wiring.
 
@@ -238,11 +240,16 @@ security task runs end-to-end.
 2. ~~**Purple `num_ctx`** (Stage 1): let the hardware pick~~ → **resolved: 12288** (measured max at 100% GPU; 14336 spills). Overridable per-workspace via `duende.toml`.
 3. **Utility/note-taker model**: `qwen3:4b` kept under purple (not a profile override) —
    GPU-resident and cheap, and the note-taker is model-agnostic. Default = yes, unchanged.
-4. **NEW — read-first constraint for purple?** (from Stage 3's open finding) The 8B
-   fabricates a triage it never read the evidence for. Options: a rail that blocks a
-   "finding" claim (an IP/CVE/verdict) until the named evidence file was actually read
-   this turn, OR narrow the purple persona toward read-only analysis. **Carlos's call** —
-   how much to constrain the analysis vs trust the reasoning.
+4. ~~**NEW — read-first constraint for purple?**~~ → **RESOLVED (Session 19): narrow the
+   purple persona to read-only analysis.** Carlos's call, given the Session 18 0/3 that
+   showed the ceiling is task-length as well as read-avoidance. Implemented in persona,
+   NOT as a rail (principle #3): `PERSONA_RULES["purple"]` now opens READ-ONLY
+   (investigate + REPORT; a fix is a recommendation, don't edit the code under review),
+   adds a "READ before you conclude" bullet, and makes the deliverable one findings
+   report. Validation: `pt_triage` still PASSES under the new persona and **read the log
+   twice** (n=1, encouraging on read-avoidance). `pt_codereview` stays as the autonomous-
+   fix negative baseline. The rail option is parked — reconsider only if a read-only run
+   still fabricates.
 
 ## Evidence appendix — why Stage 2 exists
 

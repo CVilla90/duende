@@ -151,9 +151,14 @@ the content channel — measured load-bearing: the native Llama-3.1 parser misse
 the 8B's file-op calls), a **narration nudge** (wrote a command, ran nothing → run it),
 and an **unwritten-file rail** (claims a file written/verified that isn't on disk → do it).
 The purple profile also **inlines** a matched security skill's playbook rather than only
-naming it, because the 8B won't fetch a skill on its own. See `PURPLE_TEAM_PLAN.md` and
-`EVAL.md` Sessions 15–16 for the measured behaviour, including the honest open finding
-(the rails make the *artifact* reliable; the 8B's *analysis* still under-reads its evidence).
+naming it, because the 8B won't fetch a skill on its own.
+
+The rails make the *artifact* reliable but not a weak brain's cross-step *planning*: measured,
+the 8B goes 0/3 on a 4-step read→prove→fix→re-prove task (`sandbox/pt_codereview/`, EVAL 18)
+and under-reads its evidence. So purple is a **read-only analysis persona** — it investigates
+and writes a findings report; a human applies the fix (EVAL 19). It plays to the 8B's
+strength (single-artifact analysis) and away from its ceiling. See `PURPLE_TEAM_PLAN.md` and
+`EVAL.md` Sessions 15–19 for the full measured behaviour.
 
 ## Terminal controls
 
