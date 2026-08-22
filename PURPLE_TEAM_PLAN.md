@@ -68,15 +68,19 @@ leans on the harness far harder than qwen does.
 | `duende/config.py` | `PROFILES` dict; `profile` / `subtitle` / `persona` fields; `load_config(profile=)` | 1 |
 | `duende/cli.py` | `--profile` flag; apply profile before backend build; banner subtitle | 1 |
 | `duende/prompts.py` | persona split — `coding` (verbatim) + `purple` intro & rules | 1 |
-| `duende/cli.py` | `/profile purple|coding` slash-command (live brain+persona+params swap) | 2 |
-| `duende/llm.py` | **text-fallback tool-call parser** — salvage narrated/JSON calls, traced | 2 |
-| `duende/agent.py` | narration nudge (hook `_no_action_replies`) | 2 |
+| `duende/cli.py` | `/profile` slash-command; `salvaged` in turn/session stats | 2 ✅ |
+| `duende/llm.py` | **text-fallback tool-call parser** (`parse_text_tool_calls`) + `ToolCall.salvaged`; salvage wired into `OllamaBackend.chat` | 2 ✅ |
+| `duende/config.py` | `_apply_profile` resets profile-owned fields first (live-switch fix) | 2 ✅ |
+| `duende/agent.py` | `switch_profile`; `_narration_nudge`; **`_unwritten_file_nudge` (17th rail)**; salvage counters + trace | 2 ✅ |
+| `duende/prompts.py` | `PERSONA_RULES` (purple path/severity/CVE rules; coding `""`) | 2 ✅ |
 | `skills/` | seed security playbooks | 3 |
-| `tests/` | profile load, coding-unchanged, purple params, fallback parser, persona, `/profile` | 1–3 |
+| `tests/` | fallback parser (20), narration (12), unwritten-file (12), profile/switch (16 total) | 1–3 |
 | `README.md` / `ARCHITECTURE.md` / `HANDOFF.md` | document the branch | 4 |
 
-The harness itself (rails, `context.py`, `permissions.py`, `git_guard`, `gh_guard`,
-`reaper`, tools) is **untouched and reused**.
+The harness core (`context.py`, `permissions.py`, `git_guard`, `gh_guard`, `reaper`,
+tools) is **untouched and reused**. Stage 2 added exactly ONE new rail
+(`_unwritten_file_nudge`) — written after a live run showed the existing 16 miss a
+weak brain that claims a file it never wrote (principle #3), and profile-agnostic.
 
 ---
 
@@ -110,28 +114,51 @@ Foundation-Sec brain with the right sampling and persona, and completes a simple
   **runs tools reliably** needs Stage 2.
 - **Risk:** low. Pure wiring — landed clean.
 
-### Stage 2 — Live switch + reliability  *(Tier 2: "it holds together on an 8B")*
+### Stage 2 — Live switch + reliability  *(Tier 2: "it holds together on an 8B")* — ✅ DONE 2026-08-22
 **Goal:** the 8B's tool-calling slips (measured above) are caught by the harness; a real
 security task runs end-to-end.
 
-- [ ] `/profile purple|coding` slash-command — live swap of brain + params + persona
-      (reuse the `/model` machinery + a per-turn system-prompt rebuild).
-- [ ] **Text-fallback tool-call parser** (`llm.py`): when a reply has no native
-      `tool_calls` but the content *is* one (`<|python_tag|>{…}` or a bare
-      `{"name":…, "parameters":…}`), salvage it into a `ToolCall`. **Trace each salvage**
-      so we can measure how often the 8B needs it. Profile-agnostic (helps any weak model).
-- [ ] **Narration nudge** (`agent.py`): reply describes a command but calls nothing →
-      targeted nudge via the existing `_no_action_replies` path.
-- [ ] Persona rules encoding the test findings: *use the exact paths given; never assume
-      `/var/log/…` — confirm with `list_dir`/`search` first*; *justify every severity call*.
-- [ ] One real eval turn (e.g. "triage `sample_auth.log`, then write a fail2ban/hardening
-      config and verify it parses") — report tool-call rate, salvage frequency, path
-      errors, tok/s.
-- **Done when:** the eval turn completes with a defensible result; salvage/nudge rates
-  recorded; tests green (incl. fallback-parser unit tests).
-- **Risk:** medium — this is the real engineering. If salvage + nudges don't get it
-  reliable enough, that's the signal to narrow the persona toward analysis (read-heavy,
-  where the 8B is strongest) before Stage 3.
+- [x] `/profile purple|coding` slash-command — live swap of brain + params + persona.
+      Reuses the `/model` machinery; `Agent.switch_profile` retargets the backend and
+      rebuilds the system prompt in place. **Fixed a latent bug:** `_apply_profile` now
+      resets the profile-owned fields to defaults *first*, so `purple → coding` (coding's
+      bundle is empty) actually restores qwen instead of a half-purple hybrid.
+- [x] **Text-fallback tool-call parser** (`llm.py` `parse_text_tool_calls`): salvages a
+      call the runtime left in the content channel — `<|python_tag|>{…}`, a fenced
+      ```json``` block, a bare `{"name":…, "parameters":…}`, a `function`-wrapper, or a
+      list. **Conservative: only fires against REAL tool names**, so a JSON config the
+      agent prints as its answer is never mistaken for a call. `ToolCall.salvaged` +
+      trace field + `result/session.salvaged` counters make the rate measurable.
+- [x] **Narration nudge** (`agent.py` `_narration_nudge`): first-person intent to act
+      (`_INTENT_RE`) + a visible command (`_CMD_LINE_RE`/`_FENCE_SHELL_RE`) with no tool
+      call → a targeted "run it now" at strikes 1–2, ahead of the generic backstop.
+- [x] Persona rules (`prompts.py` `PERSONA_RULES["purple"]`): exact-paths-only /
+      never-assume-`/var/log`; investigate by RUNNING not describing; **rate the OUTCOME,
+      justify every severity**; only assert a locally-verifiable CVE/IOC. `coding` rules
+      are `""` (system prompt still byte-for-byte HEAD, diff-verified).
+- [x] **NEW rail — unwritten-file claim guard** (`agent.py` `_unwritten_file_nudge`):
+      the live run revealed a failure the 16 didn't cover, so a 17th was written after
+      watching it fail (principle #3). A final report claiming a file was written/verified
+      while that file is not on disk → nudge to actually do it. Grounds on the filesystem,
+      skips honest negations and parenthetical tool-mentions.
+- [x] One real eval turn — **SOC triage → fail2ban `jail.local` → verify it parses**, run
+      twice (see EVAL.md Session 15):
+      - salvage+narration only → correct triage but **over-claimed** the write+verify
+        (nothing on disk): 3 steps, 1 tool, **1/1 salvaged**, 1 narration nudge, 68.2 tok/s.
+      - **+ unwritten-file rail → full end-to-end**: 7 steps, 5 tools, **3/5 salvaged**,
+        1 unwritten-file nudge, 0 fails, 59.5 tok/s; `jail.local` on disk and parsing,
+        triage correct (root compromise, 203.0.113.45, High). **Native parser caught only
+        the 2 `run_command` calls — every file-op call needed salvage.**
+- **Done:** the eval turn completes with a defensible result; salvage/nudge rates
+  recorded; **573 tests green** (was 521): 20 fallback-parser, 12 narration, 12
+  unwritten-file, 7 profile/switch. Tests: `test_fallback_parser.py`,
+  `test_narration_nudge.py`, `test_unwritten_file.py`, `test_profiles.py`.
+- **Finding:** the 8B is strong at read-heavy analysis but under-drives multi-step
+  follow-through — it declares later steps done after doing the first. The harness now
+  forces the read (narration nudge + salvage) and the write/verify (unwritten-file rail).
+  Persona-narrowing toward analysis was NOT needed; the rails held.
+- **Risk:** medium — landed. The real engineering; salvage + nudges got it reliable
+  enough that Stage 3 (skills) can build on it rather than narrowing the persona.
 
 ### Stage 3 — Security capability  *(Tier 3: "it's good at the job")*
 **Goal:** seed the knowledge that turns a security brain into a security *agent*.
@@ -168,5 +195,12 @@ From the 2026-08-21 tool-calling probe on `foundation-sec:agent`:
 - substitutes training-corpus paths (`/var/log/auth.log`) for the real file → **persona path rule**
 - under-calls severity in triage (rated a brute-force+compromise "Medium") → **severity-justification rule**
 
-All three are harness-side fixes to a model we don't control — exactly Duende's founding
+Added from the 2026-08-22 Stage-2 live eval (EVAL.md Session 15), a fourth slip the
+probe didn't reach because the probe never ran a full task:
+- **declares a multi-step task done after doing step one** — wrote a confident
+  "created `jail.local` and verified it parses" with nothing on disk → **unwritten-file rail**.
+  Also measured: the native Llama-3.1 parser missed EVERY file-op call (fenced-JSON in the
+  content channel); 3/5 tool calls in the passing run were salvaged — the parser is load-bearing.
+
+All four are harness-side fixes to a model we don't control — exactly Duende's founding
 thesis: *with a small local brain, the harness is most of the product.*

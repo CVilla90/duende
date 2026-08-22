@@ -383,6 +383,8 @@ def _print_turn_stats(r: TurnResult, num_ctx: int = 0) -> None:
         f"out {r.output_tokens:,} tok",
         f"{r.output_tps:.1f} tok/s",
     ]
+    if r.salvaged:
+        parts.append(f"salvaged {r.salvaged}")
     if r.nudges:
         parts.append(f"nudges {r.nudges}")
     if r.compactions:
@@ -481,6 +483,7 @@ def _cmd_session(agent, ui, last, arg):
         ("turns / steps", f"{s.turns} / {s.steps}"),
         ("tokens in → out", f"{s.tokens_in:,} → {s.tokens_out:,}"),
         ("tool calls (fails)", f"{s.tool_calls} ({s.failures})"),
+        *( [("salvaged calls", str(s.salvaged))] if s.salvaged else [] ),
         ("commands run", str(s.commands_run)),
         ("files touched", str(len(s.files_touched))),
         ("lines of code", f"[green]+{s.loc_added}[/green] / [red]-{s.loc_removed}[/red]"),
@@ -514,6 +517,33 @@ def _cmd_model(agent, ui, last, arg):
         return
     agent.backend.model = arg.strip()
     console.print(f"[dim]brain → {agent.backend.model}[/dim]")
+
+
+@_register(["/profile"], "/profile coding|purple",
+           "switch brain PROFILE: model + sampling + persona together")
+def _cmd_profile(agent, ui, last, arg):
+    target = arg.strip().lower()
+    if not target:
+        sub = f" ({agent.cfg.subtitle})" if agent.cfg.subtitle else ""
+        console.print(
+            f"[dim]profile = {agent.cfg.profile}{sub} · brain {agent.backend.model} · "
+            f"ctx {agent.cfg.num_ctx} · persona {agent.cfg.persona}[/dim]\n"
+            f"[dim]options: {', '.join(sorted(PROFILES))}[/dim]"
+        )
+        return
+    if target not in PROFILES:
+        console.print(f"[yellow]unknown profile: {target} — options: "
+                      f"{', '.join(sorted(PROFILES))}[/yellow]")
+        return
+    if target == agent.cfg.profile:
+        console.print(f"[dim]already on {target}[/dim]")
+        return
+    agent.switch_profile(target)
+    sub = f" · {agent.cfg.subtitle}" if agent.cfg.subtitle else ""
+    console.print(
+        f"[magenta]profile → {agent.cfg.profile}{sub} · brain {agent.backend.model} · "
+        f"ctx {agent.cfg.num_ctx} · persona {agent.cfg.persona}[/magenta]"
+    )
 
 
 @_register(["/think"], "/think on|off", "model-side reasoning on/off (quality vs latency A/B)")

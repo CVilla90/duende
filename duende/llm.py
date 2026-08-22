@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Iterator, Protocol
 
 import httpx
 
@@ -21,6 +21,11 @@ import httpx
 class ToolCall:
     name: str
     arguments: dict[str, Any]
+    # True when the runtime's own parser MISSED this call and the harness had to
+    # recover it from the content channel (see parse_text_tool_calls). Traced so
+    # the salvage RATE is measurable — a weak brain that needs it every step is a
+    # different animal from one that needs it once. Native calls leave it False.
+    salvaged: bool = False
 
 
 @dataclass
@@ -50,6 +55,110 @@ class ChatReply:
                 for tc in self.tool_calls
             ]
         return msg
+
+
+# --------------------------------------------------------------------------
+# Text-fallback tool-call parser.
+#
+# A weak or wrongly-templated brain often KNOWS the call it wants and prints it
+# as content instead of emitting a real tool_call — the runtime's own parser
+# then sees `tool_calls: []` and the step does nothing. Measured live 2026-08-22
+# on foundation-sec:agent (the Purple Team brain): it fenced a perfectly-formed
+# ```json {"name":"list_dir",...}``` into the CONTENT channel; Ollama's Llama-3.1
+# parser doesn't recognise the fenced form, so nothing ran and it went on to
+# hallucinate the listing. This salvages such calls back into ToolCalls.
+#
+# It is deliberately CONSERVATIVE — a salvage only stands when the parsed object
+# names an ACTUAL tool (passed in via `tool_names`). That is what separates a
+# missed call from a security agent legitimately printing a JSON config as its
+# answer: the config isn't named `read_file`. False positives here would invent
+# actions the user never got, so the bar is "it is unmistakably a call", not
+# "it might be one". Profile-agnostic: any model that leaks a call benefits.
+_PY_TAG = "<|python_tag|>"          # Llama-3.1's own tool-call sentinel
+_EOT_MARKERS = ("<|eom_id|>", "<|eot_id|>", "<|end_of_text|>")
+
+
+def _iter_json_spans(text: str) -> Iterator[str]:
+    """Yield the balanced `{...}` / `[...]` substrings of `text`, left to right.
+
+    A hand-rolled brace scanner (not a regex) because JSON nests, and it steps
+    OVER string contents so a brace inside a quoted value can't unbalance it."""
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] in "{[":
+            depth, j, in_str, esc = 0, i, False, False
+            while j < n:
+                c = text[j]
+                if in_str:
+                    if esc:
+                        esc = False
+                    elif c == "\\":
+                        esc = True
+                    elif c == '"':
+                        in_str = False
+                elif c == '"':
+                    in_str = True
+                elif c in "{[":
+                    depth += 1
+                elif c in "}]":
+                    depth -= 1
+                    if depth == 0:
+                        yield text[i : j + 1]
+                        break
+                j += 1
+            i = j + 1
+        else:
+            i += 1
+
+
+def _calls_from_json(obj: Any, tool_names: set[str]) -> list[ToolCall]:
+    """Turn a parsed JSON value into salvaged ToolCalls, keeping only those that
+    name a real tool. Accepts a single call, a list of calls, and the common
+    key spellings (parameters / arguments / args; a nested `function` wrapper)."""
+    calls: list[ToolCall] = []
+    for it in obj if isinstance(obj, list) else [obj]:
+        if not isinstance(it, dict):
+            continue
+        name = it.get("name")
+        args = it.get("parameters", it.get("arguments", it.get("args")))
+        if name is None and isinstance(it.get("function"), dict):
+            fn = it["function"]
+            name = fn.get("name")
+            args = fn.get("arguments", fn.get("parameters"))
+        if not isinstance(name, str) or name not in tool_names:
+            continue
+        if isinstance(args, str):          # arguments as a JSON-encoded string
+            try:
+                args = json.loads(args)
+            except json.JSONDecodeError:
+                args = {"_raw": args}
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            continue
+        calls.append(ToolCall(name, args, salvaged=True))
+    return calls
+
+
+def parse_text_tool_calls(content: str, tool_names: set[str]) -> list[ToolCall]:
+    """Recover tool calls a runtime left sitting in the content channel.
+
+    Returns the calls from the FIRST content span that unambiguously decodes to
+    real tool call(s), or []. Only fires against the given tool_names, so a JSON
+    document that isn't a call is never mistaken for one."""
+    if not content or not tool_names:
+        return []
+    text = content.split(_PY_TAG, 1)[1] if _PY_TAG in content else content
+    for marker in _EOT_MARKERS:
+        text = text.replace(marker, "")
+    for span in _iter_json_spans(text):
+        try:
+            obj = json.loads(span)
+        except json.JSONDecodeError:
+            continue
+        if calls := _calls_from_json(obj, tool_names):
+            return calls
+    return []
 
 
 class ChatBackend(Protocol):
@@ -202,4 +311,14 @@ class OllamaBackend:
                         output_tps=e_n / (e_d / 1e9),
                         total_seconds=(chunk.get("total_duration", 0)) / 1e9,
                     )
+        # Salvage: the runtime found no native call, but the model may have
+        # printed one as content (measured on the 8B). Only attempt it when we
+        # actually offered tools and got nothing back — never on a plain answer.
+        if tools and not reply.tool_calls and not reply.cancelled:
+            names = {
+                s["function"]["name"]
+                for s in tools
+                if isinstance(s.get("function"), dict) and s["function"].get("name")
+            }
+            reply.tool_calls = parse_text_tool_calls(reply.content, names)
         return reply

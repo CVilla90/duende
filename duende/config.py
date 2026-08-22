@@ -202,12 +202,30 @@ def _apply_toml(cfg: Config, path: Path) -> None:
             setattr(cfg, key, value)
 
 
+# Fields any profile bundle may set. Before applying a bundle we reset EXACTLY
+# these to the dataclass defaults, so switching FROM a profile whose bundle is
+# smaller (coding's is empty) still restores the fields the previous profile
+# changed — otherwise a live purple->coding switch would leave purple's model
+# and sampling in place. Computed from PROFILES so it can never drift from them.
+_PROFILE_OWNED_FIELDS = {k for ov in PROFILES.values() for k in ov} | {
+    "persona", "subtitle",
+}
+_PROFILE_DEFAULTS = Config()  # a defaults snapshot to reset those fields against
+
+
 def _apply_profile(cfg: Config, profile: str) -> None:
     """Apply a brain profile's bundle onto cfg. Unknown name = leave the coding
-    defaults (argparse constrains the CLI; a bad toml value falls back too)."""
+    defaults (argparse constrains the CLI; a bad toml value falls back too).
+
+    Resets the profile-owned fields to defaults FIRST so this is idempotent and
+    correct as a LIVE switch (/profile), not only on a fresh Config: on a fresh
+    Config those fields already hold the defaults, so the reset is a no-op and
+    the load path is unchanged."""
     overrides = PROFILES.get(profile)
     if overrides is None:
         return
+    for name in _PROFILE_OWNED_FIELDS:
+        setattr(cfg, name, getattr(_PROFILE_DEFAULTS, name))
     cfg.profile = profile
     for key, value in overrides.items():
         setattr(cfg, key, value)

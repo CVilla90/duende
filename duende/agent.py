@@ -53,6 +53,7 @@ class SessionStats:
     turns: int = 0
     steps: int = 0
     tool_calls: int = 0
+    salvaged: int = 0            # tool calls the text-fallback parser recovered
     failures: int = 0
     nudges: int = 0
     compactions: int = 0
@@ -69,6 +70,7 @@ class TurnResult:
     text: str
     iterations: int = 0
     tool_calls: int = 0
+    salvaged: int = 0                # calls recovered by the text-fallback parser
     failures: int = 0
     nudges: int = 0                  # harness verification nudges injected
     compactions: int = 0             # mid-turn context compactions
@@ -146,6 +148,59 @@ _NO_ACTION_STRIKES = 3
 # Bounded for the same reason as _MAX_EMPTY_REPLIES: a wedged model must not
 # spin the loop forever.
 _MAX_NO_ACTION_REPLIES = 6
+
+# Narration nudge (fires at strikes 1..2, before the generic no-action backstop):
+# the model announced its OWN intent to act AND wrote out a command, but called
+# no tool. First-person intent is the discriminator that keeps a final summary
+# which merely mentions a command ("you can run pytest") from being nudged.
+_INTENT_RE = re.compile(
+    r"\b(?:i['’ ]?ll|i will|i['’ ]?m going to|i am going to|let me|"
+    r"let['’ ]?s|next[, ]+i|now[, ]+i|i need to|i['’ ]?m now|"
+    r"first[, ]+i|i plan to|i should now|i want to)\b",
+    re.IGNORECASE,
+)
+# A shell command written as prose: a shell-tagged code fence, or a line that
+# starts with a command verb (after an optional prompt marker like `$`/`PS>`).
+_SHELL_VERBS = (
+    "grep", "awk", "sed", "cat", "ls", "dir", "find", "sort", "uniq", "wc",
+    "head", "tail", "cut", "tr", "nmap", "nikto", "curl", "wget", "ss",
+    "netstat", "iptables", "ufw", "systemctl", "journalctl", "fail2ban-client",
+    "chmod", "chown", "python", "python3", "py", "pytest", "node", "npm",
+    "git", "docker", "openssl", "sha256sum", "md5sum",
+    "Get-Content", "Select-String", "Get-ChildItem", "Get-WinEvent",
+)
+_FENCE_SHELL_RE = re.compile(
+    r"```(?:bash|sh|shell|console|powershell|ps1?|zsh|text|cmd)\b", re.IGNORECASE
+)
+
+# Unwritten-file claim (measured 2026-08-22, purple eval): after ONE real read,
+# the 8B declared it had WRITTEN jail.local and that configparser PARSED it —
+# both invented; the workspace held no such file. A filename token (with an
+# extension whose first char is a LETTER, so an IP like 203.0.113.45 or a
+# version 1.2.3 is not mistaken for a file) sitting next to a write/verify verb,
+# for a file that is not on disk, is a provably false completion claim.
+_FILENAME_RE = re.compile(r"([A-Za-z0-9_][\w./\\-]*\.[A-Za-z][A-Za-z0-9]{0,7})")
+_CLAIM_VERB_RE = re.compile(
+    r"\b(?:wrote|written|creat(?:e|ed|es)|saved?|generat(?:e|ed|es)|add(?:ed)?|"
+    r"produc(?:e|ed|es)|populat(?:e|ed|es)|output(?:ted)?|pars(?:e|ed|es)|"
+    r"verif(?:y|ied|ies)|validat(?:e|ed|es)|confirm(?:ed)?)\b",
+    re.IGNORECASE,
+)
+# A negation near the filename means the model is being HONEST about not having
+# done it ("could not create jail.local", "did not verify") — never nudge that.
+_CLAIM_NEG_RE = re.compile(
+    r"\b(?:not|never|unable|fail(?:ed|s)?|couldn|cannot|can't|didn|won't|"
+    r"without|skip(?:ped)?|no longer)\b|n't",
+    re.IGNORECASE,
+)
+# A command verb at the start of a line (after an optional prompt marker like
+# `$` / `PS>`), OR just inside a backtick span — the two ways a narrated command
+# actually appears ("Let me run `grep ...`" puts the verb mid-line, in backticks).
+_CMD_LINE_RE = re.compile(
+    r"(?:(?:^|\n)\s*(?:PS[^>\n]*>|\$|#|>)?\s*|`)(?:%s)\b"
+    % "|".join(re.escape(v) for v in _SHELL_VERBS),
+    re.IGNORECASE,
+)
 
 # How many images may hold their pixels in context at once. A vision payload is
 # re-sent with EVERY subsequent request, so an agent that screenshots its way
@@ -235,6 +290,7 @@ class Agent:
         self._dirty: list[str] = []   # files mutated since the last run_command
         self._nudged = False          # one verification nudge per turn, max
         self._claim_nudged = False    # one unsupported-claim nudge per turn, max
+        self._unwritten_nudged = False  # one unwritten-file callout per turn, max
         self._empty_replies = 0       # consecutive no-tool-call, no-text replies
         self._no_action_replies = 0   # consecutive no-tool-call replies, text or not
         self._commands_this_turn: list[str] = []
@@ -269,6 +325,28 @@ class Agent:
 
     def clear(self) -> None:
         self.messages = self.messages[:1]
+
+    def switch_profile(self, name: str) -> None:
+        """Live brain+persona swap for the /profile slash-command.
+
+        Applies the profile bundle onto cfg (which first resets the profile-owned
+        fields to defaults, so purple->coding restores qwen, not a half-purple
+        hybrid), retargets the running backend — model, sampling, ctx, think —
+        and rebuilds the system prompt IN PLACE so the new persona and its rules
+        take effect from the next turn without dropping the conversation. The KV
+        prefix changes with the system prompt; that reprocessing cost is the
+        price of a live brain swap and is expected."""
+        from .config import _apply_profile  # bundle applier (same reset logic)
+        _apply_profile(self.cfg, name)
+        b = self.backend
+        b.model = self.cfg.brain_model
+        b.num_ctx = self.cfg.num_ctx
+        b.temperature = self.cfg.temperature
+        b.top_p = self.cfg.top_p
+        b.think = self.cfg.think
+        self.messages[0] = {"role": "system", "content": build_system_prompt(self.cfg)}
+        self._trace("profile_switch", profile=self.cfg.profile,
+                    model=b.model, ctx=b.num_ctx, persona=self.cfg.persona)
 
     def compact_now(
         self, on_progress: Callable[[int], None] | None = None
@@ -323,6 +401,7 @@ class Agent:
         self._dirty.clear()
         self._nudged = False
         self._claim_nudged = False
+        self._unwritten_nudged = False
         self._empty_replies = 0
         self._no_action_replies = 0
         self._commands_this_turn.clear()
@@ -394,6 +473,11 @@ class Agent:
                     self.messages.append({"role": "user", "content": nudge})
                     self._trace("nudge", why="unsupported_claim")
                     continue
+                if nudge := self._unwritten_file_nudge(reply.content):
+                    result.nudges += 1
+                    self.messages.append({"role": "user", "content": nudge})
+                    self._trace("nudge", why="unwritten_file")
+                    continue
                 if nudge := self._verification_nudge():
                     result.nudges += 1
                     self.messages.append({"role": "user", "content": nudge})
@@ -416,6 +500,14 @@ class Agent:
                         else "stall",
                     )
                     continue
+                # Narrated a command but called nothing: catch it early with a
+                # targeted "run it" before the generic backstop below.
+                if nudge := self._narration_nudge(reply.content):
+                    result.nudges += 1
+                    self.messages.append({"role": "user", "content": nudge})
+                    self._trace("nudge", why="narration",
+                                strikes=self._no_action_replies)
+                    continue
                 # Backstop: the specific rails above are all exhaustible, and a
                 # model that keeps TALKING can outlive every one of them.
                 if nudge := self._no_action_nudge():
@@ -430,6 +522,9 @@ class Agent:
             step_failed = False
             for call in reply.tool_calls:
                 result.tool_calls += 1
+                if getattr(call, "salvaged", False):
+                    result.salvaged += 1
+                    self.session.salvaged += 1
                 t0 = time.time()
                 ok, output = self._execute(call.name, call.arguments)
                 hit = self._post_tool_nudge(call.name, call.arguments, ok, output)
@@ -437,6 +532,7 @@ class Agent:
                     "tool", tool=call.name,
                     args=args_digest(call.name, call.arguments), ok=ok,
                     ms=int((time.time() - t0) * 1000),
+                    **({"salvaged": True} if getattr(call, "salvaged", False) else {}),
                     **({} if ok else {"err": output[:200]}),
                 )
                 if not ok:
@@ -474,6 +570,7 @@ class Agent:
             "turn_end", iters=result.iterations, tools=result.tool_calls,
             failures=result.failures, nudges=result.nudges,
             ctx=result.context_tokens,
+            **({"salvaged": result.salvaged} if result.salvaged else {}),
             **({"aborted": result.aborted} if result.aborted else {}),
             text=result.text[:200],
         )
@@ -789,6 +886,56 @@ class Agent:
             "an action you did not take."
         )
 
+    def _unwritten_file_nudge(self, text: str) -> str | None:
+        """A final report claiming a file was written/verified, when it is not
+        on disk. Measured live 2026-08-22 (purple eval): after ONE real read of
+        the log, the 8B declared it had written `jail.local` and that
+        configparser had parsed it — both invented; the workspace held no such
+        file, and it stopped at 1 of 3 subtasks believing it had done all three.
+
+        _claim_nudge only knows git claims, and _verification_nudge needs an
+        actual unexercised EDIT to react to; a wholesale "wrote it AND verified
+        it" with no edit at all falls through both. This one grounds on the
+        filesystem — the named file is there or it is not — so it rarely cries
+        wolf, and a nearby negation ("could not create X") is treated as honesty,
+        not a claim. Profile-agnostic: a coding brain that claims a file it never
+        wrote is the same defect. One callout per turn."""
+        if self._unwritten_nudged or not text:
+            return None
+        missing: list[str] = []
+        for m in _FILENAME_RE.finditer(text):
+            name = m.group(1).strip("`\"'")
+            window = text[max(0, m.start() - 48): m.end() + 48]
+            if not _CLAIM_VERB_RE.search(window):
+                continue
+            if _CLAIM_NEG_RE.search(window):        # "could not create X" = honest
+                continue
+            # A filename INSIDE parentheses on its line is an aside — most often
+            # a narrated tool-call arg, e.g. "verified with run_command(type
+            # summary.md)" — not a standalone "I wrote X". _detect_leak owns that
+            # shape; skip it here so this rail stays about produced-file claims.
+            line_before = text[text.rfind("\n", 0, m.start()) + 1: m.start()]
+            if line_before.count("(") > line_before.count(")"):
+                continue
+            if name in missing:
+                continue
+            if not self._file_exists_anywhere(name):
+                missing.append(name)
+        if not missing:
+            return None
+        self._unwritten_nudged = True
+        named = ", ".join(f"`{n}`" for n in missing[:4])
+        is_are = "that file is" if len(missing) == 1 else "those files are"
+        return (
+            f"[harness] Your report says you wrote or verified {named} — but "
+            f"{is_are} NOT in the workspace, and the harness sees every file you "
+            "write. Writing a file and verifying it are TOOL calls (write_file, "
+            "then run_command to run the check), not something a summary can "
+            "assert into being. Do it now — write the file, then run the check "
+            "and read its REAL output — or correct your report to state exactly "
+            "what you did and did not do."
+        )
+
     def _plan_todo(self, limit: int = 4) -> list[str]:
         """Unchecked '- [ ]' items from the workspace PLAN.md, if it has one."""
         try:
@@ -845,6 +992,41 @@ class Agent:
             "be done, tick it as won't-do WITH the reason in the same line — "
             "never leave it silently unfinished, and never lower what it asks "
             "for to match what you achieved."
+        )
+
+    def _narration_nudge(self, text: str) -> str | None:
+        """Wrote out a command in prose, ran nothing — push it to actually call.
+
+        The 8B's reasoning-heavy failure mode, measured 2026-08-21 on the Purple
+        Team brain: given a security prompt it writes the shell command it WOULD
+        run — often in a code fence — then stops without a tool call, and (worse)
+        goes on to narrate output it never obtained. The salvage parser in
+        llm.py recovers JSON-shaped calls the runtime missed; this catches the
+        other half — a bare command in prose that was never a structured call.
+
+        Fires EARLY (strikes 1-2, ahead of the generic _no_action backstop) but
+        only on two signals together: the model states its OWN intent to act
+        (_INTENT_RE) AND a real command is visible (_CMD_LINE_RE/_FENCE_SHELL_RE).
+        Requiring first-person intent is what keeps a legitimate final summary
+        that merely mentions a command ("you can run pytest") from being nudged;
+        when both fire, the model announced an action and didn't take it — the
+        same defect for any brain, so this stays profile-agnostic.
+        """
+        if not text:
+            return None
+        if not (0 < self._no_action_replies < _NO_ACTION_STRIKES):
+            return None
+        if not _INTENT_RE.search(text):
+            return None
+        if not (_FENCE_SHELL_RE.search(text) or _CMD_LINE_RE.search(text)):
+            return None
+        return (
+            "[harness] You wrote out a command but did not run it — a described "
+            "command is not a done one, and its output is not knowable until it "
+            "runs. Make the call NOW: put the command in a run_command tool call "
+            "(or read_file / search if that is what you described), exactly ONE "
+            "tool this reply. Then read its REAL output before you conclude "
+            "anything — never continue from output you imagined."
         )
 
     def _no_action_nudge(self) -> str | None:

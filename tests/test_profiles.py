@@ -15,8 +15,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from duende import config
-from duende.config import Config, PROFILES, load_config
-from duende.prompts import PERSONA_INTROS, build_system_prompt
+from duende.agent import Agent
+from duende.config import Config, PROFILES, _apply_profile, load_config
+from duende.prompts import PERSONA_INTROS, PERSONA_RULES, build_system_prompt
 
 
 @pytest.fixture
@@ -111,3 +112,113 @@ def test_unknown_toml_profile_falls_back_to_coding(hermetic):
     cfg = load_config(hermetic)
     assert cfg.profile == "coding"
     assert cfg.brain_model == "qwen3.6:35b"
+
+
+# --------------------------------------------------------------- persona rules (Stage 2)
+def test_coding_persona_rules_are_empty():
+    # The regression pin, mirrored for the rules block: coding must add nothing,
+    # so its system prompt stays byte-for-byte the original.
+    assert PERSONA_RULES["coding"] == ""
+
+
+def test_purple_prompt_carries_the_measured_rules():
+    purple = build_system_prompt(load_config_hermetic("purple"))
+    assert "Security discipline" in purple
+    assert "/var/log/auth.log" in purple          # the path-hallucination rule
+    assert "rate the OUTCOME" in purple           # the severity-justification rule
+    assert "did not run" in purple or "not a done one" in purple  # run-it rule
+
+
+def test_coding_prompt_has_no_security_block():
+    coding = build_system_prompt(load_config_hermetic("coding"))
+    assert "Security discipline" not in coding
+
+
+# ------------------------------------------------- profile RESET on re-apply (Stage 2)
+def test_reapplying_coding_restores_defaults_from_purple():
+    """The live-switch bug: coding's bundle is EMPTY, so switching purple->coding
+    must reset the fields purple changed - not leave purple's model in place."""
+    d = Config()
+    cfg = Config()
+    _apply_profile(cfg, "purple")
+    assert cfg.brain_model == "foundation-sec:agent"
+    _apply_profile(cfg, "coding")
+    assert cfg.profile == "coding"
+    for f in ("brain_model", "temperature", "top_p", "think", "num_ctx",
+              "persona", "subtitle"):
+        assert getattr(cfg, f) == getattr(d, f), f
+
+
+def test_apply_profile_is_idempotent_on_a_fresh_config():
+    """The reset must not disturb the load path: a fresh Config already holds the
+    defaults, so applying a bundle is the same as before the reset was added."""
+    a, b = Config(), Config()
+    _apply_profile(b, "purple")
+    _apply_profile(a, "purple")
+    _apply_profile(a, "purple")     # twice
+    for f in ("brain_model", "temperature", "top_p", "think", "num_ctx",
+              "persona", "subtitle", "profile"):
+        assert getattr(a, f) == getattr(b, f), f
+
+
+# ------------------------------------------------- live /profile switch (Stage 2)
+class _Backend:
+    def __init__(self):
+        self.model = "qwen3.6:35b"
+        self.num_ctx = 32768
+        self.temperature = 0.6
+        self.top_p = 0.95
+        self.think = None
+
+
+def _agent_on(cfg: Config) -> Agent:
+    a = Agent.__new__(Agent)
+    a.cfg = cfg
+    a.backend = _Backend()
+    a.tracer = None
+    a.messages = [{"role": "system", "content": build_system_prompt(cfg)}]
+    return a
+
+
+def test_switch_to_purple_retargets_backend_and_persona(hermetic):
+    agent = _agent_on(load_config(hermetic))          # coding
+    agent.switch_profile("purple")
+    b = agent.backend
+    assert agent.cfg.profile == "purple"
+    assert b.model == "foundation-sec:agent"
+    assert b.num_ctx == 12288
+    assert b.temperature == 0.2 and b.top_p == 0.9 and b.think is False
+    sysmsg = agent.messages[0]["content"]
+    assert "Purple Team" in sysmsg and "Security discipline" in sysmsg
+
+
+def test_switch_back_to_coding_restores_the_qwen_brain(hermetic):
+    agent = _agent_on(load_config(hermetic))
+    agent.switch_profile("purple")
+    agent.switch_profile("coding")
+    b = agent.backend
+    assert agent.cfg.profile == "coding"
+    assert b.model == "qwen3.6:35b"
+    assert b.num_ctx == 32768
+    assert b.temperature == 0.6 and b.top_p == 0.95 and b.think is None
+    sysmsg = agent.messages[0]["content"]
+    assert "Purple Team" not in sysmsg and "Security discipline" not in sysmsg
+
+
+# --------------------------------------------------- /profile command wiring
+def test_profile_slash_command_is_registered_and_dispatches(hermetic):
+    from duende.cli import COMMANDS
+
+    assert "/profile" in COMMANDS
+    agent = _agent_on(load_config(hermetic))          # coding
+    calls = {}
+
+    def fake_switch(name):
+        calls["name"] = name
+        agent.cfg.profile = name
+        agent.cfg.subtitle = "Purple Team" if name == "purple" else ""
+        agent.backend.model = "foundation-sec:agent" if name == "purple" else "qwen3.6:35b"
+
+    agent.switch_profile = fake_switch          # type: ignore[method-assign]
+    COMMANDS["/profile"].run(agent, None, None, "purple")
+    assert calls["name"] == "purple"

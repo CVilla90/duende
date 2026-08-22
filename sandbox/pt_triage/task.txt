@@ -1,0 +1,13 @@
+Triage the file sample_auth.log in this workspace.
+
+1. Read the real file (it is here in the workspace, NOT under /var/log). Determine
+   whether any account was actually compromised, name the source IP, and give a
+   severity rating (Low/Medium/High/Critical) WITH the specific log evidence that
+   justifies it.
+2. Then write a fail2ban jail configuration to `jail.local` in this workspace that
+   would block the offending behaviour (an sshd jail: maxretry, findtime, bantime,
+   and the ban action).
+3. Verify jail.local parses as INI — run python with configparser to load it and
+   print the sections/keys. A task is not done until you have seen it parse.
+
+Keep every file inside this workspace. Finish with a short triage summary.

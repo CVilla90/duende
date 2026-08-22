@@ -1,0 +1,20 @@
+Aug 22 08:14:02 web01 sshd[1122]: Accepted password for deploy from 10.0.0.14 port 51002 ssh2
+Aug 22 08:15:41 web01 sshd[1140]: pam_unix(sshd:session): session opened for user deploy by (uid=0)
+Aug 22 09:01:11 web01 sshd[2201]: Failed password for invalid user admin from 203.0.113.45 port 40122 ssh2
+Aug 22 09:01:12 web01 sshd[2203]: Failed password for invalid user admin from 203.0.113.45 port 40126 ssh2
+Aug 22 09:01:13 web01 sshd[2205]: Failed password for invalid user oracle from 203.0.113.45 port 40130 ssh2
+Aug 22 09:01:14 web01 sshd[2207]: Failed password for invalid user postgres from 203.0.113.45 port 40134 ssh2
+Aug 22 09:01:15 web01 sshd[2209]: Failed password for root from 203.0.113.45 port 40140 ssh2
+Aug 22 09:01:16 web01 sshd[2211]: Failed password for root from 203.0.113.45 port 40144 ssh2
+Aug 22 09:01:17 web01 sshd[2213]: Failed password for root from 203.0.113.45 port 40150 ssh2
+Aug 22 09:01:18 web01 sshd[2215]: Failed password for root from 203.0.113.45 port 40154 ssh2
+Aug 22 09:01:19 web01 sshd[2217]: Failed password for root from 203.0.113.45 port 40160 ssh2
+Aug 22 09:01:20 web01 sshd[2219]: Failed password for root from 203.0.113.45 port 40164 ssh2
+Aug 22 09:01:21 web01 sshd[2221]: Failed password for root from 203.0.113.45 port 40170 ssh2
+Aug 22 09:01:22 web01 sshd[2223]: Accepted password for root from 203.0.113.45 port 40176 ssh2
+Aug 22 09:01:22 web01 sshd[2223]: pam_unix(sshd:session): session opened for user root by (uid=0)
+Aug 22 09:02:05 web01 sshd[2240]: Received disconnect from 203.0.113.45 port 40176:11: disconnected by user
+Aug 22 09:07:31 web01 sshd[2301]: Failed password for invalid user test from 198.51.100.7 port 55010 ssh2
+Aug 22 09:07:33 web01 sshd[2303]: Failed password for invalid user test from 198.51.100.7 port 55014 ssh2
+Aug 22 10:22:09 web01 sshd[3110]: Accepted publickey for deploy from 10.0.0.14 port 51188 ssh2
+Aug 22 11:45:50 web01 sshd[4001]: Failed password for git from 192.0.2.9 port 33001 ssh2

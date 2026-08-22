@@ -1058,3 +1058,50 @@ The cheap win, if this ever needs to be fast, is a **non-reasoning
    ("no dead air") and the machinery (ticker threads on tool calls and thinking)
    — and still left the *longest* single wait showing a spinner and no number.
    The rule was satisfied in letter by the one place it mattered least.
+
+## Session 15 — Purple Team Stage 2: salvage, narration, and the over-claim rail (2026-08-22)
+
+First live security task on the `foundation-sec:agent` brain (`--profile purple`),
+run twice against the same sandbox: **SOC triage → write a fail2ban `jail.local` →
+verify it parses.** The log seeds a brute-force burst from `203.0.113.45` followed
+by an `Accepted password for root` (a compromise, so the severity rule is on trial).
+
+| Date | Model | Task | Steps | Tools | Salvaged | Nudges | tok/s | Result | Notes |
+|---|---|---|---|---|---|---|---|---|---|
+| 2026-08-22 | foundation-sec:agent | PT-triage (salvage+narration only) | 3 | 1 | 1/1 | narration ×1 | 68.2 | ⚠️ | Correct triage (root compromise, 203.0.113.45, **High/Critical**), but then **declared it had written `jail.local` and that configparser parsed it — both invented; no file on disk.** Stopped at 1 of 3 subtasks believing all three done. |
+| 2026-08-22 | foundation-sec:agent | PT-triage (+ unwritten-file rail) | 7 | 5 | 3/5 | unwritten_file ×1 | 59.5 | ✅ | read→**over-claim caught**→write_file→run_command→ (wrote its own `verify_jail_config.py`) →run_command. `jail.local` on disk and parses (sshd, 7 keys); triage correct (brute force on root, 203.0.113.45, **High**). |
+
+**The native tool-call parser caught almost nothing.** Across both runs every
+`read_file` / `write_file` the 8B emitted arrived as a fenced ```json``` block in
+the CONTENT channel — Ollama's Llama-3.1 template doesn't parse the fenced form,
+so `tool_calls: []`. **3 of 5 tool calls in run 2 were salvaged**; only the two
+`run_command` calls parsed natively. Without the text-fallback parser this task is
+dead on arrival — the founding thesis (*with a small local brain, the harness is
+most of the product*) measured directly.
+
+### Findings
+
+1. **The 8B narrates instead of calling, then narrates the OUTPUT it never got.**
+   Run 1 step 1 was a wall of fake PowerShell mixing tools-as-shell-commands and
+   a fabricated summary naming an IP (`192.168.1.10`) that isn't in the log — pure
+   hallucination from reasoning without data. The **narration nudge** caught it at
+   strike 1; the very next reply emitted a clean (salvageable) call, and once it
+   read the REAL file the triage was correct. Reading is where this brain is
+   strong; the harness's job is to force the read to actually happen.
+2. **A weak brain declares multi-step work done after doing step one.** The new
+   failure this stage exists to fix: run 1 wrote a confident "wrote it and verified
+   it" with nothing on disk. `_claim_nudge` only knew git claims and
+   `_verification_nudge` needs a real unexercised edit, so it fell through both.
+   The **unwritten-file rail** grounds on the filesystem — the named file is there
+   or it is not — and run 2 shows it converting a false "done" into a real write +
+   a real verification. Same defect for any brain, so the rail is profile-agnostic.
+3. **Every reliability claim here is a number from a real run**, per design
+   principle #4: salvage 1/1 then 3/5, one narration nudge, one unwritten-file
+   nudge, path-hallucinations in prose but **zero in an executed call** (the path
+   rule + narration nudge kept it on the real workspace file, never `/var/log`),
+   ~60–68 tok/s at 100% GPU.
+
+**Stage 2 verdict:** the 8B's measured tool-calling slips (narration, fenced-JSON
+calls, over-claiming completion) are now caught by the harness, and a real security
+task runs end to end with a defensible result. Reliability is real; Stage 3 (skills)
+can build on it. 573 tests green (was 521).

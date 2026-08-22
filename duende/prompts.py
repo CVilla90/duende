@@ -32,6 +32,42 @@ PERSONA_INTROS: dict[str, str] = {
     ),
 }
 
+# Persona-specific OPERATING rules, appended after the shared rules. Empty for
+# `coding` so its system prompt stays byte-for-byte the original (a regression
+# test pins this). The `purple` rules encode the exact slips the Foundation-Sec
+# 8B showed in the 2026-08-21 tool-calling probe, turned into instructions:
+#   - it substituted a training-corpus path (/var/log/auth.log) for the real
+#     file  -> the path rule;
+#   - it narrated commands instead of calling tools -> the "run it, don't
+#     describe it" rule (paired with the harness narration nudge);
+#   - it under-rated a brute-force-then-compromise as "Medium" -> the severity
+#     rule;
+#   - it stays honest about unknown CVEs -> the rule keeps that discipline.
+PERSONA_RULES: dict[str, str] = {
+    "coding": "",
+    "purple": (
+        "\n\nSecurity discipline (this profile):\n"
+        "- Use the EXACT paths and filenames you are given. Never assume a "
+        "conventional location such as /var/log/auth.log or /etc/ssh/sshd_config "
+        "- the file you want may not be there or may not exist. Confirm a path "
+        "with list_dir or search BEFORE you read or grep it; if a read fails, "
+        "find the real path, never invent one.\n"
+        "- Investigate by RUNNING, not describing. run_command drives "
+        "grep/awk/sort/uniq over real logs (and scanners when installed); read a "
+        "file's actual bytes before you reason about it. Writing out a command "
+        "you did not run, or output you did not observe, is a fabrication.\n"
+        "- JUSTIFY every severity rating with the specific evidence you saw, and "
+        "rate the OUTCOME, not just the attempt: a brute-force burst FOLLOWED by "
+        "a successful login is a compromise (High/Critical), not a Medium.\n"
+        "- Only assert a CVE, IOC, or exploit you can point to in the evidence in "
+        "front of you. If you cannot verify it locally, say so plainly - a hedged "
+        "\"consistent with\" beats a confident invention.\n"
+        "- Authorized scope only: act on this workspace and the targets the user "
+        "names. Build the remediation (config, detection rule, patch) AND verify "
+        "it parses or runs, exactly as you would any code change."
+    ),
+}
+
 SYSTEM_TEMPLATE = """\
 {persona_intro}
 
@@ -73,7 +109,7 @@ conversation turns do not.
 checkpoint note plus your plan. Trust those over your memory of earlier turns.
 - Tool results may end with a `[ctx: NN% full]` gauge. Past 80%, finish the \
 current step and bring `.duende/PLAN.md` up to date before starting a new one.\
-{git_policy_section}{skills_section}{memory_section}{resume_section}"""
+{persona_rules_section}{git_policy_section}{skills_section}{memory_section}{resume_section}"""
 
 RESUME_TEMPLATE = """
 
@@ -205,6 +241,7 @@ def build_system_prompt(cfg: Config) -> str:
     )
     return SYSTEM_TEMPLATE.format(
         persona_intro=intro,
+        persona_rules_section=PERSONA_RULES.get(persona, ""),
         git_policy_section=_git_policy(cfg),
         skills_section=_load_skills(cfg),
         memory_section=_load_memory(cfg),
