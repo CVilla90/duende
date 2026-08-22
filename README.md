@@ -123,6 +123,37 @@ venv\Scripts\python -m duende
 venv\Scripts\python -m duende -p "list the files here and summarize the project" --model qwen3:4b --workspace sandbox
 ```
 
+## Profiles — coding, and Purple Team
+
+A **profile** is a named starting bundle of brain + sampling + persona. `coding` (the
+default) is the qwen3.6:35b generalist. `purple` swaps in Cisco's **Foundation-Sec-1.1-8B**
+and runs the *same harness* as a cybersecurity agent — `Duende · Purple Team`. One
+codebase, not a fork: the rails, context engine, permissions and git guards are
+model-agnostic and *more* necessary for a weaker 8B, not less.
+
+```powershell
+# boot as Purple Team (needs the foundation-sec:* Ollama tags — see scripts/setup_models.ps1)
+venv\Scripts\python -m duende --profile purple
+# or flip live inside the REPL:
+/profile purple      # brain + params + persona swap together
+/profile coding      # back to qwen
+```
+
+**100% local, no cloud** — there is no network CVE lookup and there won't be one (it
+would break the thesis). Security work goes through `run_command` (grep/awk/nmap/scanners)
+plus skills that teach it; CVE *honesty* (assert only what you can verify offline, hedge
+the rest) is a skill, not an API call.
+
+Because the 8B isn't agent-tuned, the profile leans on three harness additions that help
+any weak brain: a **text-fallback tool-call parser** (salvages a call the runtime left in
+the content channel — measured load-bearing: the native Llama-3.1 parser missed most of
+the 8B's file-op calls), a **narration nudge** (wrote a command, ran nothing → run it),
+and an **unwritten-file rail** (claims a file written/verified that isn't on disk → do it).
+The purple profile also **inlines** a matched security skill's playbook rather than only
+naming it, because the 8B won't fetch a skill on its own. See `PURPLE_TEAM_PLAN.md` and
+`EVAL.md` Sessions 15–16 for the measured behaviour, including the honest open finding
+(the rails make the *artifact* reliable; the 8B's *analysis* still under-reads its evidence).
+
 ## Terminal controls
 
 | Key | Action |
@@ -163,8 +194,9 @@ separated) instead.
 
 Slash commands are listed by `/help` (generated from the command registry, so it is
 always complete): `/help`, `/exit`, `/clear`, `/compact`, `/note`, `/plan`,
-`/session`, `/stats`, `/model <name>`, `/think on|off`, `/thinking show|hide`,
-`/git-setup`, `/terminal-setup`. History persists in `.duende/history`.
+`/session`, `/stats`, `/model <name>`, `/profile coding|purple`, `/think on|off`,
+`/thinking show|hide`, `/git-setup`, `/terminal-setup`. History persists in
+`.duende/history`.
 
 ## Layout
 

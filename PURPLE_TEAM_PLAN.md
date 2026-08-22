@@ -197,11 +197,17 @@ security task runs end-to-end.
 - **Risk:** low–medium — landed. Content + two measured harness fixes; the open finding
   is about the model's ceiling, not a defect in the wiring.
 
-### Stage 4 — Land it  *(docs + polish)*
-- [ ] README section (how to launch the branch, what it's for, the local-only stance).
-- [ ] `ARCHITECTURE.md` note on the profile abstraction; `HANDOFF.md`/`EVAL.md` entry.
-- [ ] Sweep any harness papercuts found during Stages 1–3; final full test pass.
-- **Done when:** documented, all tests green, a demonstrable end-to-end run recorded.
+### Stage 4 — Land it  *(docs + polish)* — ✅ DONE 2026-08-22
+- [x] README "Profiles — coding, and Purple Team" section (how to launch, local-only
+      stance, the three harness additions); `/profile` added to the command list.
+- [x] `ARCHITECTURE.md` "Profiles — a second brain behind the same harness" (the profile
+      abstraction + the 8B-driven harness growth); two new rows in the guard-rail glance
+      (Narration nudge, Unwritten-file guard). `EVAL.md` Sessions 15–16; `HANDOFF.md`
+      session-close block (local, gitignored).
+- [x] Papercuts swept: the `purple→coding` reset bug (Stage 2) and the once-per-turn
+      unwritten-file latch (Stage 3) both fixed live. Final pass: **578 tests green**.
+- **Done:** documented; all tests green; two end-to-end runs recorded (EVAL 15: rails,
+  EVAL 16: the A/B). Not pushed — Carlos's call (push over `github-personal`, never `gh`).
 
 ---
 

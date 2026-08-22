@@ -182,7 +182,9 @@ run — none is speculative.
 | **Plan truth** | a ticked box naming a file that does not exist on disk | the harness checks the filesystem instead of believing the plan. A pre-ticked plan is a confabulation with a delayed fuse — a resume hours later reads "world.js: done" and skips it |
 | **Goalpost** | an unticked acceptance item *reworded* to match what was achieved, and ticked in the same edit | fires only on that exact shape, so honest replanning stays free. Observed: "shows 3D world with HUD" → "shows HUD elements" |
 | **Claim guard** | a confident past-tense report of work the harness never saw happen | the harness recorded every command, so it need not trust the summary. Observed: an invented "Created PR #1 / squash-merged" while the README sat uncommitted |
+| **Unwritten-file guard** | a report claiming a file was *written or verified* while that file is not on disk | the harness checks the filesystem — the named file is there or it is not. Observed (the 8B): "wrote jail.local and configparser parsed it", nothing on disk. Grounds like Claim guard, spends a small budget because a weak brain *repeats* the over-claim |
 | **Stall** | a reply with no tool call *and* no text | a quiet stop is the most expensive long-horizon failure — the loop would otherwise accept `""` as the final answer |
+| **Narration nudge** | a first-person plan to run a *command* ("let me run `grep …`") with no tool call | pushes it to make the call now, ahead of the generic drought. Requires first-person intent *and* a visible command, so a summary that merely mentions one is left alone |
 | **Drought** | substantial prose that restates a hypothesis without ever testing it | 6.5 minutes and five rewordings of one theory, with the cheap experiment never run. Every other rail passed it, because nothing was *wrong* with the text |
 | **Unfinished plan** | a good, accurate, modest final report — while the run is objectively not over | the S9 quiet stop in better clothes: 27 of 300 iterations used, four items unticked, README absent |
 | **Variant thrash** | `debug_place.py`, `debug_place2.py`, `debug_place3.py`… | four families of this appeared in one task. Each file is a small honest step, which is why it survives from the inside |
@@ -211,6 +213,39 @@ Served by **Ollama** on `localhost` with a 32K context window and an 8-bit KV
 cache — the settings that make a 35B model usable on 8 GB of VRAM. The `llm.py`
 backend is swappable, so a faster runtime (llama.cpp) can drop in with zero
 changes to the agent.
+
+### Profiles — a second brain behind the same harness
+
+A **profile** (`duende/config.py` `PROFILES`) is a named starting bundle of brain +
+sampling + persona, applied before any toml/env override so it is a *start*, never a
+lock. `coding` is these dataclass defaults (so the profile machinery provably can't
+change qwen's behaviour — a regression test pins the system prompt byte-for-byte).
+`purple` swaps in Cisco's **Foundation-Sec-1.1-8B** as a cybersecurity agent. Select
+it with `--profile purple` or flip it live with `/profile` (`Agent.switch_profile`
+retargets the backend and rebuilds the system prompt in place). One codebase, not a
+fork — the value of the abstraction is that the whole guard-rail stack is reused
+unchanged, and a weaker 8B needs it *more*.
+
+What the 8B forced the harness to grow (all profile-agnostic — they help any weak
+brain, they just aren't *needed* by the 35B):
+
+- **A text-fallback tool-call parser** (`llm.py` `parse_text_tool_calls`). The
+  runtime's own parser misses calls a weak/mistemplated model emits as content
+  (fenced ```json```, `<|python_tag|>{…}`). It salvages them — measured load-bearing:
+  the native Llama-3.1 parser missed most of the 8B's file-op calls. Fires only
+  against real tool names, so a printed config is never mistaken for a call.
+- **A narration nudge and an unwritten-file rail** (`agent.py`). The 8B narrates a
+  command instead of running it, and declares a file written/verified that isn't on
+  disk. Both are caught; the unwritten-file rail grounds on the filesystem and spends
+  a small budget, because the 8B *repeats* the over-claim.
+- **Inlined skills** (`cfg.inline_skills`, on for purple). The 8B ignores the
+  "load the skill" hint, so its matched playbook is force-fed into context rather than
+  offered — the 35B fetched it on its own; the 8B won't.
+
+The honest limit (EVAL.md Session 16): these make the *artifact* reliable but not the
+*analysis* — the 8B will still fabricate a finding it never read the evidence for. The
+harness is most of the product with a small brain, and that is exactly where its edges
+show.
 
 ---
 
