@@ -37,6 +37,11 @@ class Config:
     profile: str = "coding"
     persona: str = "coding"   # selects the system-prompt persona (prompts.PERSONA_INTROS)
     subtitle: str = ""        # banner subtitle, e.g. "Purple Team" ("" = none)
+    # Inline a MATCHED skill's whole body into the hint instead of only naming
+    # it. Off for coding (the 35B fetches a skill when told to); on for purple —
+    # the 8B ignored the hint and never called use_skill (measured 2026-08-22),
+    # so a weak brain gets its playbook force-fed rather than offered.
+    inline_skills: bool = False
 
     # --- context & sampling -------------------------------------------------
     num_ctx: int = 32768
@@ -151,6 +156,7 @@ PROFILES: dict[str, dict[str, object]] = {
         "num_ctx": 12288,
         "persona": "purple",
         "subtitle": "Purple Team",
+        "inline_skills": True,
     },
 }
 

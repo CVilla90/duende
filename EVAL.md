@@ -1105,3 +1105,62 @@ most of the product*) measured directly.
 calls, over-claiming completion) are now caught by the harness, and a real security
 task runs end to end with a defensible result. Reliability is real; Stage 3 (skills)
 can build on it. 573 tests green (was 521).
+
+## Session 16 — Purple Team Stage 3: security skills, and the A/B that found read-avoidance (2026-08-22)
+
+Five security skills authored (`soc-log-triage`, `cve-reasoning`, `vuln-code-review`,
+`incident-handoff`, `pentest-lab`) and the T6 method applied to the 8B: the same
+PT-triage task (`sandbox/pt_triage`) run **with vs without** skills, twice — once as
+first written, once after the two fixes the first round forced.
+
+| Round | Arm | Steps | Tools | Salvaged | Nudges | jail.local | Read the log? | Triage IP |
+|---|---|---|---|---|---|---|---|---|
+| 1 | no skills (once-per-turn rail) | 3 | 1 | 1/1 | unwritten ×1 | ❌ | ✅ | 203.0.113.45 ✅ |
+| 1 | skills as HINT | 4 | 2 | 1/2 | unwritten ×1 | ✅ | ❌ | 192.168.1.100 ✗ |
+| 2 | no skills (+budget) | 7 | 3 | 2/3 | unwritten ×2, verify | ✅ | ✅ | 203.0.113.45 ✅ |
+| 2 | skills INLINED (+budget) | 7 | 3 | 1/3 | unwritten ×2, verify | ✅ | ❌ (list_dir only) | 192.168.1.100 ✗ |
+
+### What the first round forced
+
+1. **The 8B ignores a skill hint.** Round 1's skills arm was HINTED the matching
+   skill (trace `skill_hint`) and **never called `use_skill`** — the exact failure
+   the matcher's own docstring records for the 35B, worse here. Progressive
+   disclosure never reached it. Fix: for the purple profile, **inline the matched
+   skill's body** into the hint (`cfg.inline_skills`, on for purple) — force-feed
+   the playbook instead of offering it. Round 2 trace confirms `inlined=soc-log-triage`.
+2. **The 8B repeats its over-claim.** Round 1's no-skills arm answered the first
+   unwritten-file callout with a SECOND over-claim ("here's the powershell that
+   verifies it", still nothing on disk) and, the rail being once-per-turn, sailed
+   through → no file. Fix: a **budget** (`_UNWRITTEN_BUDGET=3`) instead of a latch.
+   Round 2 no-skills fired it **twice** and the file landed.
+
+### The finding the fixes DID NOT solve
+
+**The rails make the ARTIFACT reliable; they do not make the ANALYSIS correct.**
+With the budget, `jail.local` exists and parses in every round-2 run. But *reading
+the evidence* is the 8B's residual weakness: in the inlined-skill arm it called
+`list_dir .` instead of `read_file sample_auth.log`, never read a byte of the log,
+and reported a **hallucinated** attacker IP (192.168.1.100) — a plausible fail2ban
+config for an attack it never looked at. Across all five purple runs this session
+the model read the real log in **2 of 5**, uncorrelated with skills at n=1 per cell
+(do NOT read "skills hurt" into that — the sample is one run per arm; the signal is
+the variance itself).
+
+This is precisely the Stage-2 contingency written before any of it ran: *if the
+harness can't get it reliable enough, narrow the persona toward read-heavy analysis,
+where the 8B is strongest.* The 8B will fabricate a finding it never gathered
+evidence for, and no current rail catches "you named an attacker IP you never read".
+
+### Verdict
+
+- **Skills-thesis on an 8B:** the DELIVERY had to change (inline, not hint) for the
+  content to reach it at all — a real result, distinct from the 35B where the hint
+  sufficed. Whether inlined skills lift *correctness* is unproven here; they lifted
+  *engagement* (tools called earlier) but not the read.
+- **The reliable win is the harness:** salvage + narration + the unwritten-file
+  budget make a weak brain PRODUCE and VERIFY an artifact end to end. Correctness of
+  a read-heavy analysis is the open problem → a purple-profile "no finding without
+  evidence you actually read" constraint is the next lever (a design decision, flagged
+  not built — see PURPLE_TEAM_PLAN.md Stage 3).
+
+578 tests green (was 573): +2 inline-skills config, +1 skill_body, +2 hint delivery.

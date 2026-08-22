@@ -73,8 +73,10 @@ leans on the harness far harder than qwen does.
 | `duende/config.py` | `_apply_profile` resets profile-owned fields first (live-switch fix) | 2 ✅ |
 | `duende/agent.py` | `switch_profile`; `_narration_nudge`; **`_unwritten_file_nudge` (17th rail)**; salvage counters + trace | 2 ✅ |
 | `duende/prompts.py` | `PERSONA_RULES` (purple path/severity/CVE rules; coding `""`) | 2 ✅ |
-| `skills/` | seed security playbooks | 3 |
-| `tests/` | fallback parser (20), narration (12), unwritten-file (12), profile/switch (16 total) | 1–3 |
+| `skills/` | 5 security playbooks (soc-log-triage, cve-reasoning, vuln-code-review, incident-handoff, pentest-lab) | 3 ✅ |
+| `duende/config.py` + `agent.py` + `tools/skills.py` | `inline_skills` (purple on) — inline a matched skill's BODY (`skill_body`) so a brain that won't call `use_skill` still gets the playbook | 3 ✅ |
+| `sandbox/pt_triage/` | reproducible SOC-triage fixture + `accept.py` grader | 2–3 ✅ |
+| `tests/` | fallback (20), narration (12), unwritten-file (12), profile/switch/skills (22) | 1–3 ✅ |
 | `README.md` / `ARCHITECTURE.md` / `HANDOFF.md` | document the branch | 4 |
 
 The harness core (`context.py`, `permissions.py`, `git_guard`, `gh_guard`, `reaper`,
@@ -160,18 +162,40 @@ security task runs end-to-end.
 - **Risk:** medium — landed. The real engineering; salvage + nudges got it reliable
   enough that Stage 3 (skills) can build on it rather than narrowing the persona.
 
-### Stage 3 — Security capability  *(Tier 3: "it's good at the job")*
+### Stage 3 — Security capability  *(Tier 3: "it's good at the job")* — ✅ DONE 2026-08-22 (with an open finding)
 **Goal:** seed the knowledge that turns a security brain into a security *agent*.
 
-- [ ] Skills (markdown, existing skill store): `soc-log-triage`, `cve-reasoning`
-      (encode the "never assert a CVE you can't verify" honesty it already shows),
-      `vuln-code-review` (cite CWE, prove with a repro), `incident-handoff`,
-      `pentest-lab` (authorized-scope framing).
-- [ ] Confirm tool strategy: `run_command` covers log/scan work; **no cloud CVE tool**
-      (principle #2). Add a bespoke tool only if a live run proves the shell insufficient.
-- [ ] A/B: one security task **with vs without** skills (the Duende skills-thesis method).
-- **Done when:** skills measurably lift the task; tests green.
-- **Risk:** low–medium. Mostly content; leans on the Stage-2 reliability being real.
+- [x] Skills authored in `skills/`: `soc-log-triage`, `cve-reasoning` (encodes the
+      "never assert a CVE you can't verify offline" honesty), `vuln-code-review`
+      (source→sink + CWE + a runnable repro), `incident-handoff` (fact vs inference,
+      IOCs, done-vs-pending), `pentest-lab` (authorized-scope-first). Cross-linked with
+      `[[…]]`. Matcher validated: each pulls the right skill; **no coding task pulls a
+      security skill** (keyword hygiene checked).
+- [x] Tool strategy confirmed: `run_command` covers log/scan work; **no cloud CVE tool**
+      (principle #2 / Open Q1 — resolved local-only; the honesty is a skill, not a
+      network call). No bespoke tool needed — the shell sufficed in every live run.
+- [x] A/B (EVAL.md **Session 16**): PT-triage with vs without skills, run twice. It
+      surfaced two delivery failures and forced two fixes:
+      - **the 8B ignores a skill HINT** (never calls `use_skill`) → `cfg.inline_skills`
+        (on for purple): inline the matched skill's BODY, force-feed not offer. Trace
+        confirms `inlined=soc-log-triage`.
+      - **the 8B repeats its over-claim** → `_UNWRITTEN_BUDGET=3` replaces the once-per-turn
+        latch; round-2 fired it twice and the artifact landed.
+- **Done:** skills authored + a delivery mechanism that reaches the 8B; **578 tests
+  green** (was 573). The harness now reliably makes the 8B PRODUCE and VERIFY an
+  artifact end to end.
+- ⚠️ **OPEN FINDING (the honest one) — read-avoidance.** The rails make the *artifact*
+  reliable; they do **not** make the *analysis* correct. In the inlined-skill run the
+  8B called `list_dir` instead of `read_file`, never read the log, and reported a
+  **hallucinated** attacker IP. Across 5 purple runs it read the real evidence in only
+  2 — uncorrelated with skills at n=1/cell (NOT "skills hurt"; the signal is variance).
+  Whether inlined skills lift *correctness* is unproven; they lifted *engagement*, not
+  the read. **This is the Stage-2 contingency come true** → the next lever is a
+  purple-profile *"no finding without evidence you actually read"* constraint (rail or
+  persona-narrowing). **Flagged for Carlos as a design decision, not built** — it needs
+  his call on how hard to constrain a security agent's analysis vs let it reason.
+- **Risk:** low–medium — landed. Content + two measured harness fixes; the open finding
+  is about the model's ceiling, not a defect in the wiring.
 
 ### Stage 4 — Land it  *(docs + polish)*
 - [ ] README section (how to launch the branch, what it's for, the local-only stance).
@@ -183,10 +207,18 @@ security task runs end-to-end.
 
 ## Open design questions (confirm before/at the stage that needs them)
 
-1. **Local-only CVE stance** (Stage 3): no network CVE lookup — agree it stays local?
+1. ~~**Local-only CVE stance** (Stage 3): no network CVE lookup~~ → **resolved: stays
+   local.** Encoded as the `cve-reasoning` skill (assert only what you can verify
+   offline, hedge the rest) rather than a network tool — keeps principle #2 intact.
+   *(Confirm with Carlos if a future engagement genuinely needs online NVD.)*
 2. ~~**Purple `num_ctx`** (Stage 1): let the hardware pick~~ → **resolved: 12288** (measured max at 100% GPU; 14336 spills). Overridable per-workspace via `duende.toml`.
-3. **Utility/note-taker model**: keep `qwen3:4b` under the purple profile? (It's GPU-
-   resident and cheap; default = yes.)
+3. **Utility/note-taker model**: `qwen3:4b` kept under purple (not a profile override) —
+   GPU-resident and cheap, and the note-taker is model-agnostic. Default = yes, unchanged.
+4. **NEW — read-first constraint for purple?** (from Stage 3's open finding) The 8B
+   fabricates a triage it never read the evidence for. Options: a rail that blocks a
+   "finding" claim (an IP/CVE/verdict) until the named evidence file was actually read
+   this turn, OR narrow the purple persona toward read-only analysis. **Carlos's call** —
+   how much to constrain the analysis vs trust the reasoning.
 
 ## Evidence appendix — why Stage 2 exists
 

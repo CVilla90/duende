@@ -222,3 +222,57 @@ def test_profile_slash_command_is_registered_and_dispatches(hermetic):
     agent.switch_profile = fake_switch          # type: ignore[method-assign]
     COMMANDS["/profile"].run(agent, None, None, "purple")
     assert calls["name"] == "purple"
+
+
+# --------------------------------------------------- inline skills (Stage 3)
+def test_purple_enables_inline_skills_coding_does_not(hermetic):
+    assert load_config(hermetic, profile="purple").inline_skills is True
+    assert load_config(hermetic).inline_skills is False
+
+
+def test_switch_back_to_coding_clears_inline_skills(hermetic):
+    agent = _agent_on(load_config(hermetic))
+    agent.switch_profile("purple")
+    assert agent.cfg.inline_skills is True
+    agent.switch_profile("coding")
+    assert agent.cfg.inline_skills is False
+
+
+def test_skill_body_strips_frontmatter(tmp_path):
+    from duende.tools.skills import SkillEntry, skill_body
+    p = tmp_path / "s.md"
+    p.write_text("---\nname: s\ndescription: d\n---\nPLAYBOOK LINE ONE\n", encoding="utf-8")
+    body = skill_body(SkillEntry("s", "d", p))
+    assert "PLAYBOOK LINE ONE" in body
+    assert "description:" not in body
+
+
+def _agent_with_skills(tmp_path, inline: bool) -> Agent:
+    sk = tmp_path / ".duende" / "skills"
+    sk.mkdir(parents=True)
+    (sk / "soc-log-triage.md").write_text(
+        "---\nname: soc-log-triage\ndescription: triage a security auth log for "
+        "compromise\n---\nFIND THE REAL FILE FIRST then count by source IP.\n",
+        encoding="utf-8",
+    )
+    a = Agent.__new__(Agent)
+    a.cfg = Config(workspace=tmp_path, inline_skills=inline)
+    a.tracer = None
+    a._skills_hinted = set()
+    return a
+
+
+def test_inline_hint_force_feeds_the_body(tmp_path):
+    a = _agent_with_skills(tmp_path, inline=True)
+    hint = a._skill_hint("triage this security auth log for compromise")
+    assert hint is not None
+    assert "FIND THE REAL FILE FIRST" in hint          # the body itself, inlined
+    assert "soc-log-triage" in hint
+
+
+def test_named_hint_when_inline_off(tmp_path):
+    a = _agent_with_skills(tmp_path, inline=False)
+    hint = a._skill_hint("triage this security auth log for compromise")
+    assert hint is not None
+    assert "use_skill" in hint                          # named, not inlined
+    assert "FIND THE REAL FILE FIRST" not in hint

@@ -186,6 +186,14 @@ _CLAIM_VERB_RE = re.compile(
     r"verif(?:y|ied|ies)|validat(?:e|ed|es)|confirm(?:ed)?)\b",
     re.IGNORECASE,
 )
+# How many unwritten-file callouts a single turn may spend. Once is too few for
+# this brain: live 2026-08-22 the 8B answered the first callout with a SECOND
+# over-claim ("here's the powershell that verifies it", still nothing on disk)
+# and, the rail being once-per-turn like _claim_nudge, sailed through. A small
+# budget (then yield to the no-action backstop) gives the repeat a second push
+# without risking a loop.
+_UNWRITTEN_BUDGET = 3
+
 # A negation near the filename means the model is being HONEST about not having
 # done it ("could not create jail.local", "did not verify") — never nudge that.
 _CLAIM_NEG_RE = re.compile(
@@ -290,7 +298,7 @@ class Agent:
         self._dirty: list[str] = []   # files mutated since the last run_command
         self._nudged = False          # one verification nudge per turn, max
         self._claim_nudged = False    # one unsupported-claim nudge per turn, max
-        self._unwritten_nudged = False  # one unwritten-file callout per turn, max
+        self._unwritten_nudges_left = _UNWRITTEN_BUDGET  # unwritten-file callouts left this turn
         self._empty_replies = 0       # consecutive no-tool-call, no-text replies
         self._no_action_replies = 0   # consecutive no-tool-call replies, text or not
         self._commands_this_turn: list[str] = []
@@ -401,7 +409,7 @@ class Agent:
         self._dirty.clear()
         self._nudged = False
         self._claim_nudged = False
-        self._unwritten_nudged = False
+        self._unwritten_nudges_left = _UNWRITTEN_BUDGET
         self._empty_replies = 0
         self._no_action_replies = 0
         self._commands_this_turn.clear()
@@ -839,6 +847,25 @@ class Agent:
         if not fresh:
             return None
         self._skills_hinted.update(e.name for e in fresh)
+        # Weak-brain path: INLINE the top skill's body rather than name it. The
+        # 8B ignored the "load it with use_skill" hint and never fetched the
+        # skill (measured 2026-08-22), so progressive disclosure didn't reach it
+        # at all — force-feed the playbook, name the rest for use_skill.
+        if getattr(self.cfg, "inline_skills", False):
+            from .tools.skills import skill_body
+            top = fresh[0]
+            self._trace("skill_hint", skills=[e.name for e in fresh],
+                        inlined=top.name)
+            extra = ""
+            if len(fresh) > 1:
+                extra = ("\n\nOther skills that may also apply (load with "
+                         "use_skill if needed): "
+                         + ", ".join(e.name for e in fresh[1:]) + ".")
+            return (
+                f"[harness] This task matches the skill '{top.name}'. Follow "
+                f"this playbook now, step by step, before anything else:\n\n"
+                f"{skill_body(top)}{extra}"
+            )
         lines = "\n".join(f"- {e.name}: {e.description}" for e in fresh)
         self._trace("skill_hint", skills=[e.name for e in fresh])
         return (
@@ -899,8 +926,9 @@ class Agent:
         filesystem — the named file is there or it is not — so it rarely cries
         wolf, and a nearby negation ("could not create X") is treated as honesty,
         not a claim. Profile-agnostic: a coding brain that claims a file it never
-        wrote is the same defect. One callout per turn."""
-        if self._unwritten_nudged or not text:
+        wrote is the same defect. Up to _UNWRITTEN_BUDGET callouts per turn — the
+        8B answers the first with a second over-claim, so once is too few."""
+        if self._unwritten_nudges_left <= 0 or not text:
             return None
         missing: list[str] = []
         for m in _FILENAME_RE.finditer(text):
@@ -923,7 +951,7 @@ class Agent:
                 missing.append(name)
         if not missing:
             return None
-        self._unwritten_nudged = True
+        self._unwritten_nudges_left -= 1
         named = ", ".join(f"`{n}`" for n in missing[:4])
         is_are = "that file is" if len(missing) == 1 else "those files are"
         return (

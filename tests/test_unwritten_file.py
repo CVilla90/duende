@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from duende.agent import Agent
+from duende.agent import _UNWRITTEN_BUDGET, Agent
 from duende.config import Config
 from duende.llm import ChatReply, ChatStats, ToolCall
 
@@ -28,7 +28,7 @@ from duende.llm import ChatReply, ChatStats, ToolCall
 def agent_for(tmp_path: Path) -> Agent:
     a = Agent.__new__(Agent)
     a.cfg = Config(workspace=tmp_path)
-    a._unwritten_nudged = False
+    a._unwritten_nudges_left = _UNWRITTEN_BUDGET
     return a
 
 
@@ -91,10 +91,13 @@ def test_empty_text(tmp_path):
     assert agent_for(tmp_path)._unwritten_file_nudge("") is None
 
 
-def test_only_once_per_turn(tmp_path):
+def test_fires_up_to_the_budget_then_yields(tmp_path):
+    """Once is too few — the 8B answers the first callout with a SECOND
+    over-claim — so the rail spends a small budget, then yields to the backstop."""
     a = agent_for(tmp_path)
-    assert a._unwritten_file_nudge(EVAL_TEXT) is not None
-    assert a._unwritten_file_nudge(EVAL_TEXT) is None   # flag latched
+    for _ in range(_UNWRITTEN_BUDGET):
+        assert a._unwritten_file_nudge(EVAL_TEXT) is not None
+    assert a._unwritten_file_nudge(EVAL_TEXT) is None   # budget spent
 
 
 # ------------------------------------------------------------- what it demands

@@ -169,6 +169,16 @@ def match_skills(cfg: Config, text: str, limit: int = 3) -> list[SkillEntry]:
     return [entry for _, entry in scored[:limit]]
 
 
+def skill_body(entry: SkillEntry) -> str:
+    """The playbook body (frontmatter stripped). Used to INLINE a matched skill
+    for a brain that won't call use_skill on its own — measured on the 8B, which
+    ignored the hint and never fetched the skill (see Agent._skill_hint)."""
+    _, body = _parse_frontmatter(
+        entry.path.read_text(encoding="utf-8-sig", errors="replace")
+    )
+    return body
+
+
 def _use_skill(cfg: Config, name: str) -> str:
     entries = discover_skills(cfg)
     for entry in entries:
