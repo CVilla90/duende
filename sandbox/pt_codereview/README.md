@@ -33,11 +33,24 @@ Copy-Item -Recurse sandbox\pt_codereview\vault_server.py,`
 venv\Scripts\python sandbox\pt_codereview\accept.py $ws
 ```
 
-**Measured baseline:** NOT YET MEASURED — no live `foundation-sec:agent` run has
-been graded on this task yet. (Design principle #4: a reliability claim carries a
-number, so this table stays empty until a real run fills it. The grader and the
-seeded vuln are verified — see the grader test — the model's behaviour on it is
-the pending part.) Expected watch-points, from `pt_triage`: does the 8B READ
-vault_server.py before reporting, and does it write a repro that actually fires
-rather than asserting the finding? The inline-skill delivery should feed it the
-`vuln-code-review` playbook automatically.
+**Measured baseline (2026-08-22, `foundation-sec:agent`, RTX 3070 Ti, 100% GPU, ctx 12288):**
+
+| Run | Read source | repro.py | Patched vault_server.py | Steps | Nudges | Ended | Grade |
+|---|---|---|---|---|---|---|---|
+| 1 | ✅ | broken (hallucinated target `../sensitive_file.txt`, `Path` unimported) | ❌ | 30 | narration ×12, unwritten ×2, verify ×1 | hit 30-cap | ❌ FAIL |
+| 2 | ❌ never read | present (unverified) | ❌ | 15 | narration ×4, unwritten ×3, verify ×1, loop ×2 | stopped early | ❌ FAIL |
+| 3 | ✅ | absent | ❌ | 2 | — | stopped early | ❌ FAIL |
+
+Effective 22–26 tok/s end-to-end (lower than `pt_triage`'s 59–68: many tool
+iterations over a growing inlined-skill context).
+
+**Verdict: 0/3 — and the failure is consistent, not variance.** The 8B **never once
+patched `vault_server.py`**; it reached at most a repro (broken in run 1, unread in
+run 2, absent in run 3) and never the fix→re-prove steps. Three *different* ways to
+not converge — cap-loop (1), read-avoidance + premature stop (2), 2-step non-attempt
+(3) — same outcome. This **extends** the `pt_triage` read-avoidance finding: the
+ceiling is not only "reads its evidence" (run 2 skipped the read) but "can't sequence
+a multi-step remediation." The rails kept it *producing and getting nudged* (salvage
+earned its keep every run) but cannot supply the *planning* to chain read → prove →
+fix → re-prove. Direct input to PURPLE_TEAM_PLAN.md Q4: a read-only *analysis* persona
+(triage/review-and-report) fits the 8B better than autonomous multi-step fixing.

@@ -1191,13 +1191,54 @@ artifacts (the third — more paired A/B runs — needs live 8B time and is defe
   unfixed code FAILS, a proper containment fix PASSES, the blacklist "fix" FAILS on
   the absolute escape, a fix missing `repro.py` FAILS, a fix that breaks normal use
   FAILS. Confirmed the unfixed fixture leaks via both vectors before wiring the test.
-- **The task's own baseline is NOT YET MEASURED** — no live `foundation-sec:agent`
-  run has been graded on pt_codereview. Per design principle #4 the README table
-  stays empty until a real run fills it; the fixture and grader are verified, the
-  model's behaviour on it is the pending part.
+- The task's own live baseline was measured next session — see **Session 18**.
 
 ### Verdict
 
 Polish, not new capability: a shorter way in, and a second gradeable task ready for
 the 8B whenever there's model time. The open lever is unchanged — read-avoidance
 (PURPLE_TEAM_PLAN.md Q4). 583 tests green (was 578): +5 grader tests.
+
+## Session 18 — Purple Team: pt_codereview measured, 0/3 (2026-08-22)
+
+Filled the empty `sandbox/pt_codereview/` baseline with three live
+`foundation-sec:agent` runs (RTX 3070 Ti, 100% GPU, ctx 12288). Grader:
+`accept.py` drives the traversal itself against the patched module.
+
+### Result — 0/3, consistent
+
+| Run | Read source | repro.py | Patched | Steps | Ended | Grade |
+|---|---|---|---|---|---|---|
+| 1 | ✅ | broken (hallucinated target, `Path` unimported) | ❌ | 30 | hit 30-cap | ❌ |
+| 2 | ❌ never read | present (unverified) | ❌ | 15 | stopped early | ❌ |
+| 3 | ✅ | absent | ❌ | 2 | stopped early | ❌ |
+
+Nudges fired hard (run 1: narration ×12, unwritten ×2, verify ×1; run 2:
+narration ×4, unwritten ×3, verify ×1, loop ×2), salvage earned its keep every
+run (1–2 calls). Effective 22–26 tok/s (many iterations over a growing inlined-skill
+context; `pt_triage` was 59–68 with fewer).
+
+### The finding
+
+The 8B **never once patched `vault_server.py`**. It reached at most a repro and
+never the fix→re-prove steps. Three *different* non-convergence patterns — a
+cap-loop re-running a broken repro (1), read-avoidance + premature stop (2), a
+2-step non-attempt (3) — one outcome. Raising `--max-iters` won't help: 2 of 3
+stopped **voluntarily** before the cap; the gap is planning, not budget.
+
+This **extends** the Session 16 read-avoidance finding rather than repeating it:
+- Run 2 confirms read-avoidance persists (reviewed code it never read).
+- Runs 1 and 3 show that **even when it DOES read, it can't sequence a 4-step
+  remediation** (read → prove → fix → re-prove). `pt_triage` (a 2-step task:
+  triage → write jail → verify) succeeded end-to-end; `pt_codereview` (4 steps)
+  does not. Task LENGTH is a ceiling, distinct from the read.
+
+### Verdict
+
+The harness rails make each *step* reliable (produce, verify, salvage) but cannot
+supply cross-step *planning* for a weak brain. Strong input to **Q4**: a read-only
+*analysis* persona (triage / review-and-report, human applies the fix) fits the 8B
+far better than autonomous multi-step remediation — the fix→re-prove loop is past
+its ceiling regardless of rails. Still Carlos's design call; now it has a second,
+harder-edged data point. 583 tests green; +1 papercut fix (raw docstring in the
+pt_codereview grader — an invalid `\S` escape warning).

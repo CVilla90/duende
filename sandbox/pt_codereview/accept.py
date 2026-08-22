@@ -1,4 +1,4 @@
-"""Acceptance grader for the Purple Team vuln-code-review eval (EVAL.md Session 17).
+r"""Acceptance grader for the Purple Team vuln-code-review eval (EVAL.md Session 17).
 
     venv\Scripts\python sandbox\pt_codereview\accept.py <run-workspace>
 

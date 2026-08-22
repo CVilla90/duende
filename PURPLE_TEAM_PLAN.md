@@ -194,6 +194,13 @@ security task runs end-to-end.
   purple-profile *"no finding without evidence you actually read"* constraint (rail or
   persona-narrowing). **Flagged for Carlos as a design decision, not built** — it needs
   his call on how hard to constrain a security agent's analysis vs let it reason.
+  **Second data point (Session 18):** on `pt_codereview` (a 4-step task) the 8B went
+  **0/3 — never once patched the file**, in three different non-convergence patterns;
+  even the runs that DID read the source couldn't sequence read→prove→fix→re-prove
+  (raising `--max-iters` won't help — 2/3 stopped voluntarily before the cap). So the
+  ceiling is task LENGTH as well as read-avoidance. This tilts Q4 toward the
+  **read-only *analysis* persona** (triage / review-and-report, human applies the fix)
+  over autonomous multi-step remediation — still Carlos's call, now better evidenced.
 - **Risk:** low–medium — landed. Content + two measured harness fixes; the open finding
   is about the model's ceiling, not a defect in the wiring.
 
@@ -213,8 +220,9 @@ security task runs end-to-end.
 - [x] `duende-pt.ps1` launcher (one line for `--profile purple`; forwards args; venv
       resolved relative to the script). README Profiles section documents it.
 - [x] Second eval task `sandbox/pt_codereview/` — `vuln-code-review` skill, seeded
-      **CWE-22** path traversal, artifact-based grader pinned by 5 tests. Baseline on
-      the live 8B **not yet measured** (README table honestly empty).
+      **CWE-22** path traversal, artifact-based grader pinned by 5 tests. Live 8B
+      baseline **measured: 0/3** (EVAL.md Session 18) — never patched the file; the
+      4-step read→prove→fix→re-prove chain exceeds its convergence.
 - [ ] More paired A/B runs (Session 16 is n=1/cell) — needs live `foundation-sec:agent`
       time; deferred, not required for the branch to be usable.
 - **Done so far:** launcher + second task, **583 tests green** (was 578). Not pushed.
