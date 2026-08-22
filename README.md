@@ -134,6 +134,7 @@ model-agnostic and *more* necessary for a weaker 8B, not less.
 ```powershell
 # boot as Purple Team (needs the foundation-sec:* Ollama tags — see scripts/setup_models.ps1)
 venv\Scripts\python -m duende --profile purple
+.\duende-pt.ps1        # same thing, shorter — forwards extra args (-p, --workspace, …)
 # or flip live inside the REPL:
 /profile purple      # brain + params + persona swap together
 /profile coding      # back to qwen
